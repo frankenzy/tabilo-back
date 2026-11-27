@@ -10,6 +10,7 @@ import { inSlots, readSlots } from '../../commons/utils/slots';
 import { stampSession } from '../loyalty/loyalty-stamp';
 import { AuditService } from '../../commons/services/audit.service';
 import { DomainEventType, OutboxService } from '../outbox/outbox.service';
+import { OrderReceiptView, ReceiptsService } from '../receipts/receipts.service';
 import { billSummaries, closeBillRequests, isPayable, PAYABLE } from './bill';
 import { AssignRequestDto, CreateStaffRequestDto, ListRequestsQuery } from './dto';
 import { ACTIVE_STATUSES, canTransition, TERMINAL_STATUSES } from './request-lifecycle';
@@ -113,6 +114,13 @@ export interface GuestCreateResult {
 
 export const staffActor = (scope: Scope): Actor => ({ type: 'staff', id: scope.userId });
 
+/** Résultat d'un règlement groupé ; spec 049 : les reçus créés par ce geste. */
+export interface SettleResult {
+  settled: number;
+  amountMinor: number;
+  receipts: OrderReceiptView[];
+}
+
 @Injectable()
 export class ServiceRequestsService {
   constructor(
@@ -120,6 +128,7 @@ export class ServiceRequestsService {
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
     private readonly plans: PlanService,
+    private readonly receipts: ReceiptsService,
   ) {}
 
   // ---------------------------------------------------------------- lecture
@@ -503,8 +512,9 @@ export class ServiceRequestsService {
    * Spec 026, R1 et spec 030 : régler une commande (servie, ou selon sa façon de servir). Encaisser une commande
    * « à encaisser » la fait partir en préparation (spec 030, R7). Une seule personne réussit si deux règlent en même temps.
    */
-  async settle(scope: Scope, id: string): Promise<RequestView> {
-    return this.mutate(scope, id, async (tx, current) => {
+  async settle(scope: Scope, id: string): Promise<RequestView & { receipts: OrderReceiptView[] }> {
+    let receipts: OrderReceiptView[] = [];
+    const view = await this.mutate(scope, id, async (tx, current) => {
       if (current.totalMinor === null) throw unprocessable('NOT_AN_ORDER', 'Seule une commande se règle.');
       if (current.writtenOffAt) throw conflict('WRITTEN_OFF', 'Commande marquée « Parti sans payer ».');
       if (current.paidAt) throw conflict('ALREADY_PAID', 'Déjà réglée.');
@@ -512,25 +522,31 @@ export class ServiceRequestsService {
         throw conflict('NOT_SERVED', `Action impossible : la commande est ${STATUS_LABELS[current.status]}, pas encore servie.`);
       }
       if (!(await this.payOrder(tx, current, staffActor(scope)))) throw conflict('ALREADY_PAID', 'Déjà réglée.');
+      // Spec 049, R1 : un reçu pour cette commande.
+      receipts = await this.receipts.createForPaid(tx, [current], scope.userId);
       await this.afterPayment(tx, current.sessionId, scope.userId);
     });
+    return { ...view, receipts };
   }
 
   /**
    * Spec 028, R5 : « Glisser pour régler » sur une demande d'addition — règle son client (comme la section « Clients »),
    * ce qui clôt la demande. Un second règlement ne règle rien de plus.
    */
-  async settleBill(scope: Scope, id: string): Promise<RequestView> {
-    return this.mutate(scope, id, async (tx, current) => {
+  async settleBill(scope: Scope, id: string): Promise<RequestView & { receipts: OrderReceiptView[] }> {
+    let receipts: OrderReceiptView[] = [];
+    const view = await this.mutate(scope, id, async (tx, current) => {
       const type = await tx.requestType.findUnique({ where: { id: current.requestTypeId }, select: { kind: true } });
       if (type?.kind !== 'bill' || !current.sessionId) throw unprocessable('NOT_A_BILL', "Ce n'est pas une demande d'addition.");
       const settled = await this.settleSessionTx(tx, current.sessionId, staffActor(scope));
       if (settled.settled === 0) throw conflict('NOTHING_TO_SETTLE', 'Rien à régler pour ce client.');
+      receipts = settled.receipts;
     });
+    return { ...view, receipts };
   }
 
   /** Spec 027, R3 : régler toutes les commandes servies non réglées d'une session (un client). */
-  async settleSession(scope: Scope, sessionId: string): Promise<{ settled: number; amountMinor: number }> {
+  async settleSession(scope: Scope, sessionId: string): Promise<SettleResult> {
     const result = await this.prisma.$transaction(async (tx) => {
       const session = await tx.tableSession.findFirst({
         where: { id: sessionId, tenantId: scope.tenantId, establishmentId: scope.establishmentId },
@@ -546,18 +562,16 @@ export class ServiceRequestsService {
   }
 
   /** Règle les commandes servies non réglées d'une session, dans la transaction de l'appelant. */
-  async settleSessionTx(tx: Tx, sessionId: string, actor: Actor): Promise<{ settled: number; amountMinor: number }> {
+  async settleSessionTx(tx: Tx, sessionId: string, actor: Actor): Promise<SettleResult> {
     const unpaid = await tx.serviceRequest.findMany({ where: { sessionId, AND: [PAYABLE] } });
-    let settled = 0;
-    let amountMinor = 0;
+    const paid: ServiceRequest[] = [];
     for (const request of unpaid) {
-      if (await this.payOrder(tx, request, actor)) {
-        settled += 1;
-        amountMinor += request.totalMinor ?? 0;
-      }
+      if (await this.payOrder(tx, request, actor)) paid.push(request);
     }
-    if (settled > 0) await this.afterPayment(tx, sessionId, actor.id);
-    return { settled, amountMinor };
+    // Spec 049, R1 : un reçu pour ce qui vient d'être réglé.
+    const receipts = paid.length > 0 ? await this.receipts.createForPaid(tx, paid, actor.id) : [];
+    if (paid.length > 0) await this.afterPayment(tx, sessionId, actor.id);
+    return { settled: paid.length, amountMinor: paid.reduce((sum, request) => sum + (request.totalMinor ?? 0), 0), receipts };
   }
 
   /**
@@ -565,7 +579,7 @@ export class ServiceRequestsService {
    * Début de l'occupation : même règle que la fiche de table (spec 020) — plus ancienne session ouverte
    * ou plus ancienne demande encore en cours. Les commandes réglées ou non servies ne changent pas.
    */
-  async settleTable(scope: Scope, tableId: string): Promise<{ settled: number; amountMinor: number }> {
+  async settleTable(scope: Scope, tableId: string): Promise<SettleResult> {
     const result = await this.prisma.$transaction(async (tx) => {
       const where = { tenantId: scope.tenantId, establishmentId: scope.establishmentId, tableId };
       const table = await tx.diningTable.findFirst({ where: { id: tableId, tenantId: scope.tenantId, establishmentId: scope.establishmentId, archivedAt: null } });
@@ -581,18 +595,16 @@ export class ServiceRequestsService {
         where: { ...where, AND: [PAYABLE], createdAt: { gte: new Date(Math.min(...starts)) } },
       });
       if (unpaid.length === 0) throw conflict('NOTHING_TO_SETTLE', 'Rien à régler sur cette table.');
-      let settled = 0;
-      let amountMinor = 0;
+      const paid: ServiceRequest[] = [];
       for (const request of unpaid) {
-        if (await this.payOrder(tx, request, staffActor(scope))) {
-          settled += 1;
-          amountMinor += request.totalMinor ?? 0;
-        }
+        if (await this.payOrder(tx, request, staffActor(scope))) paid.push(request);
       }
+      // Spec 049, R1 : un reçu par session réglée, pour que chaque client ne voie que ses commandes.
+      const receipts = await this.receipts.createForPaid(tx, paid, scope.userId);
       for (const sessionId of new Set(unpaid.map((request) => request.sessionId))) {
         await this.afterPayment(tx, sessionId, scope.userId);
       }
-      return { settled, amountMinor };
+      return { settled: paid.length, amountMinor: paid.reduce((sum, request) => sum + (request.totalMinor ?? 0), 0), receipts };
     });
     this.outbox.kick();
     return result;

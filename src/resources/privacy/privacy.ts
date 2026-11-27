@@ -21,6 +21,7 @@ const MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'pn
  */
 const ERASE_ORDER = [
   'LoyaltyGift', 'LoyaltyPrizeDraw', 'LoyaltyPrize', 'LoyaltyStamp', 'LoyaltyRedemption', 'LoyaltyCard', 'LoyaltyProgram',
+  'OrderReceipt', 'OrderReceiptCounter',
   'ServiceRequestEvent', 'ServiceRequestItemOffer', 'ServiceRequestItem', 'ServiceAssignment', 'Notification', 'UnpaidAlert', 'OutboxEvent',
   'ServiceRequest', 'TableSession', 'QrCode', 'EscalationRule', 'DiningTable', 'RequestType', 'DiningArea',
   'MenuOption', 'MenuOptionGroup', 'MenuBundleGroup', 'MenuItem', 'MenuCategory', 'Membership',

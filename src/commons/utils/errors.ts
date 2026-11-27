@@ -18,3 +18,5 @@ export const unprocessable = (code: string, message: string) =>
   new UnprocessableEntityException({ code, message });
 export const tooMany = (code: string, message: string) =>
   new HttpException({ code, message }, HttpStatus.TOO_MANY_REQUESTS);
+/** Ressource qui a existé mais n'est plus accessible (ex. lien de reçu expiré, spec 049). */
+export const gone = (code: string, message: string) => new HttpException({ code, message }, HttpStatus.GONE);

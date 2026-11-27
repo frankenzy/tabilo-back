@@ -503,6 +503,8 @@ model TableSession {
 
   @@index([tableId, status])
   @@index([status, expiresAt])
+  /// Spec 027, R9 : alertes de départ sans payer (index créé à la main dans la migration session_par_client).
+  @@index([establishmentId, status, lastActivityAt])
 }
 
 /// Type de demande configurable par établissement.
@@ -1046,4 +1048,51 @@ model ServiceRequestItemOffer {
   item ServiceRequestItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
 
   @@index([requestId])
+}
+
+/// Spec 049 : reçu d'un règlement (un par geste, un par session pour « Régler la table »). Contenu figé au règlement (R4).
+/// Ne se supprime pas (déclencheur), sauf effacement d'un compte (spec 041).
+model OrderReceipt {
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @db.Uuid
+  establishmentId   String    @db.Uuid
+  tableId           String    @db.Uuid
+  sessionId         String?   @db.Uuid
+  /// R2 : AAAA-NNNN, sans trou par établissement et par année.
+  number            String
+  amountMinor       Int
+  currency          String
+  /// R3 et R4 : [{ name, quantity, unitPriceMinor, totalMinor, details, offered, listPriceMinor }].
+  lines             Json
+  requestIds        String[]  @db.Uuid
+  establishmentName String
+  address           String?
+  phone             String?
+  logoImageId       String?   @db.Uuid
+  timezone          String
+  tableLabel        String
+  servedBy          String?
+  /// Spec 049, Q6 : « Reçu émis avec TABILO », sauf en formule Premium.
+  showTabiloMention Boolean
+  /// R10 : lien public, jeton haché (SHA-256), valable 60 minutes.
+  publicTokenHash   String?   @unique
+  publicExpiresAt   DateTime? @db.Timestamptz(3)
+  createdById       String?   @db.Uuid
+  createdAt         DateTime  @default(now()) @db.Timestamptz(3)
+
+  @@unique([establishmentId, number])
+  @@index([establishmentId, createdAt])
+  @@index([sessionId])
+  /// R11 : retrouver le reçu d'une commande.
+  @@index([requestIds], type: Gin)
+}
+
+/// Spec 049, R2 : dernier numéro de reçu de règlement, par établissement et par année.
+model OrderReceiptCounter {
+  tenantId        String @db.Uuid
+  establishmentId String @db.Uuid
+  year            Int
+  last            Int    @default(0)
+
+  @@id([establishmentId, year])
 }

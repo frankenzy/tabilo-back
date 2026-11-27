@@ -101,7 +101,7 @@ describe('Spec 028 — l’addition', () => {
     await order(guest, 3, 'served');
     const id = (await askBill(guest).expect(200)).body.request.id as string;
     const sessionId = await sessionOf(guest);
-    expect((await settleSession(owner, sessionId).expect(200)).body).toEqual({ settled: 1, amountMinor: 4500 });
+    expect((await settleSession(owner, sessionId).expect(200)).body).toMatchObject({ settled: 1, amountMinor: 4500 });
     expect((await view(id)).status).toBe('resolved');
     expect((await settleSession(owner, sessionId).expect(409)).body.code).toBe('NOTHING_TO_SETTLE');
     expect((await t.prisma.tableSession.findUniqueOrThrow({ where: { id: sessionId } })).status).toBe('settled');

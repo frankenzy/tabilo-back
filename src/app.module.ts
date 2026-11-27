@@ -28,6 +28,7 @@ import { PlatformModule } from './resources/platform/platform';
 import { SubscriptionModule } from './resources/subscription/subscription';
 import { PrivacyModule } from './resources/privacy/privacy';
 import { LoyaltyModule } from './resources/loyalty/loyalty';
+import { ReceiptsModule } from './resources/receipts/receipts';
 
 /**
  * Monolithe modulaire. Ordre des gardes globaux : limitation de débit, puis accès
@@ -59,6 +60,7 @@ import { LoyaltyModule } from './resources/loyalty/loyalty';
     PlatformModule,
     PrivacyModule,
     LoyaltyModule,
+    ReceiptsModule,
     TasksModule,
     HealthModule,
   ],
