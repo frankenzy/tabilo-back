@@ -26,7 +26,9 @@ export type DomainEventType =
   /** Spec 027, R9 : alerte de départ sans payer créée ou traitée. */
   | 'alert.changed'
   /** Spec 047, R6 : un client réglé a libéré la table. */
-  | 'session.left';
+  | 'session.left'
+  /** Spec 049 : reçu créé par un règlement ; le téléphone du client relit ses reçus. */
+  | 'receipt.created';
 
 export interface DomainEventPayload {
   requestId?: string;
@@ -36,6 +38,8 @@ export interface DomainEventPayload {
   previousAssigneeId?: string | null;
   ruleName?: string;
   alertId?: string;
+  /** Spec 049 : reçu créé. */
+  receiptId?: string;
   /** Spec 047, R6 : nom de la table et table libre après le départ. */
   tableLabel?: string;
   tableFree?: boolean;

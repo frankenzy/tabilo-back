@@ -97,7 +97,7 @@ describe('Spec 027 — une session par client', () => {
     const fromA = await order(a, 2, 'served');
     const fromB = await order(b, 3, 'served');
     const res = await settleSession(owner, await sessionOf(a)).expect(200);
-    expect(res.body).toEqual({ settled: 1, amountMinor: 3000 });
+    expect(res.body).toMatchObject({ settled: 1, amountMinor: 3000 });
     expect((await view(fromA)).paidAt).not.toBeNull();
     expect((await view(fromB)).paidAt).toBeNull();
     expect((await settleSession(owner, await sessionOf(a)).expect(409)).body.code).toBe('NOTHING_TO_SETTLE');

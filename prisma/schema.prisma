@@ -321,6 +321,7 @@ model Establishment {
   menuCategories  MenuCategory[]
   menuItems       MenuItem[]
   unpaidAlerts    UnpaidAlert[]
+  orderReceipts   OrderReceipt[]
 
   @@index([tenantId])
 }
@@ -1046,4 +1047,60 @@ model ServiceRequestItemOffer {
   item ServiceRequestItem @relation(fields: [itemId], references: [id], onDelete: Restrict)
 
   @@index([requestId])
+}
+
+/// Spec 049 : reçu d'un règlement. Contenu figé au règlement (R4), ni modifié ni supprimé.
+model OrderReceipt {
+  id                String   @id @default(uuid()) @db.Uuid
+  tenantId          String   @db.Uuid
+  establishmentId   String   @db.Uuid
+  tableId           String   @db.Uuid
+  /// Session du client ; NULL pour les commandes prises par le personnel (R1).
+  sessionId         String?  @db.Uuid
+  /// R2 : « AAAA-NNNN », sans trou par établissement et par année.
+  number            String
+  amountMinor       Int
+  currency          String
+  /// R3 et R4 : [{ name, quantity, unitPriceMinor, totalMinor, details, offered, listPriceMinor }].
+  lines             Json
+  /// Commandes couvertes par ce règlement.
+  requestIds        String[] @db.Uuid
+  tableLabel        String
+  /// Prénom de la personne qui a réglé.
+  servedBy          String?
+  establishmentName String
+  address           String?
+  phone             String?
+  createdById       String?  @db.Uuid
+  createdAt         DateTime @default(now()) @db.Timestamptz(3)
+
+  establishment Establishment      @relation(fields: [establishmentId], references: [id], onDelete: Restrict)
+  links         OrderReceiptLink[]
+
+  @@unique([establishmentId, number])
+  @@index([establishmentId, createdAt])
+  @@index([sessionId])
+  @@index([requestIds], type: Gin)
+}
+
+/// Spec 049, R10 : lien public d'un reçu (jeton haché, 60 minutes).
+model OrderReceiptLink {
+  id        String   @id @default(uuid()) @db.Uuid
+  receiptId String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  receipt OrderReceipt @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+
+  @@index([receiptId])
+}
+
+/// Spec 049, R2 : dernier numéro de reçu par établissement et par année.
+model OrderReceiptCounter {
+  establishmentId String @db.Uuid
+  year            Int
+  last            Int    @default(0)
+
+  @@id([establishmentId, year])
 }

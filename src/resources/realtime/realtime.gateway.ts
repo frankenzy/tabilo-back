@@ -113,6 +113,13 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
       this.server.to(staffRoom(event.establishmentId)).emit('session.changed', { eventId: event.eventId, type: event.type });
       return;
     }
+    if (event.type === 'receipt.created') {
+      // Spec 049, R5 : identifiant seulement ; le téléphone relit ses reçus avec son jeton.
+      for (const sessionId of event.sessionIds ?? []) {
+        this.server.to(sessionRoom(sessionId)).emit('receipt.created', { eventId: event.eventId, receiptId: event.receiptId });
+      }
+      return;
+    }
     if (event.type === 'alert.changed') {
       // Spec 027, R9 : identifiant seulement ; le tableau de bord relit les alertes avec ses droits.
       this.server.to(staffRoom(event.establishmentId)).emit('alert.changed', { eventId: event.eventId, alertId: event.alertId });

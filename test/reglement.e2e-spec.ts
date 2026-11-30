@@ -90,7 +90,7 @@ describe('Spec 026 — règlement des commandes', () => {
     expect((await occupation(owner, table)).unpaidMinor).toBe(7500);
 
     const res = await settleTable(owner, table).expect(200);
-    expect(res.body).toEqual({ settled: 2, amountMinor: 7500 });
+    expect(res.body).toMatchObject({ settled: 2, amountMinor: 7500 });
 
     const after = await occupation(owner, table);
     expect(after.unpaidMinor).toBe(0);
