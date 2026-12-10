@@ -39,10 +39,14 @@ interface OrderRow {
   items: { name: string; quantity: number; unitPriceMinor: number; listPriceMinor: number | null; offeredAt: string | null; options: { name: string }[] | null; choices: { name: string }[] | null }[];
 }
 
-/** Spec 040, R3 : point-virgule, guillemets autour d'un champ qui en contient, BOM UTF-8. */
+/**
+ * Spec 040, R3 : point-virgule, guillemets autour d'un champ qui en contient, BOM UTF-8.
+ * Un texte saisi qui commence par = + - @ serait exécuté comme formule par le tableur :
+ * il est préfixé d'une apostrophe. Les montants, passés en nombres, ne sont pas concernés.
+ */
 export function toCsv(rows: (string | number)[][]): string {
   const cell = (value: string | number) => {
-    const text = String(value);
+    const text = typeof value === 'string' && /^[=+\-@\t\r]/.test(value) ? `'${value}` : String(value);
     return /[;"\n\r]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
   return `\uFEFF${rows.map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`;

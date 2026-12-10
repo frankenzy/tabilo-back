@@ -13,7 +13,9 @@ import { AppEnv, loadEnv } from './commons/config/env';
 export async function createApp(): Promise<{ app: NestFastifyApplication; env: AppEnv }> {
   const env = loadEnv();
   const adapter = new FastifyAdapter({
-    trustProxy: true,
+    // Nombre de proxys devant l'API (Render). Avec « true », l'adresse IP venait de l'en-tête
+    // X-Forwarded-For envoyé par le client : changer cet en-tête contournait les limites de débit.
+    trustProxy: (_address: string, hop: number) => hop < env.trustProxyHops,
     // Petits corps JSON ; le plafond laisse passer une photo d'article réduite (≤ 400 Ko en base64).
     bodyLimit: 600 * 1024,
     genReqId: () => randomUUID(),

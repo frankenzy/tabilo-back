@@ -16,6 +16,7 @@ export interface AppEnv {
   cookieSecure: boolean;
   swaggerEnabled: boolean;
   workerEnabled: boolean;
+  trustProxyHops: number;
 }
 
 function required(source: NodeJS.ProcessEnv, key: string): string {
@@ -75,6 +76,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     cookieSecure,
     swaggerEnabled: bool(source, 'SWAGGER_ENABLED', nodeEnv !== 'production'),
     workerEnabled: bool(source, 'WORKER_ENABLED', true),
+    trustProxyHops: integer(source, 'TRUST_PROXY_HOPS', 1),
   };
 }
 

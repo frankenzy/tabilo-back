@@ -26,6 +26,8 @@ services:
         value: "false"
       - key: WORKER_ENABLED
         value: "true"
+      - key: TRUST_PROXY_HOPS # proxys de Render devant l'API : à ajuster si l'IP journalisée n'est pas celle du client
+        value: "1"
       - key: JWT_ACCESS_SECRET
         generateValue: true
       # À saisir dans le tableau de bord Render à la création :
