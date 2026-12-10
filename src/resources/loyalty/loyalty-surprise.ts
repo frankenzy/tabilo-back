@@ -94,8 +94,6 @@ export class SurpriseService {
     private readonly requests: ServiceRequestsService,
   ) {}
 
-  // ---------------------------------------------------------------- panier (gérant)
-
   async prizes(scope: Scope): Promise<PrizeView[]> {
     const rows = await this.prisma.loyaltyPrize.findMany({
       where: { establishmentId: scope.establishmentId, tenantId: scope.tenantId, archivedAt: null },
@@ -197,8 +195,6 @@ export class SurpriseService {
     return (await this.prizeViews([updated]))[0];
   }
 
-  // ---------------------------------------------------------------- client
-
   /** R5, R8 et R9 : les cadeaux de la carte ; le lot d'un cadeau emballé n'est jamais envoyé. */
   async cardView(cardId: string): Promise<Omit<SurpriseCardView, 'nextAt' | 'remaining'>> {
     const gifts = await this.prisma.loyaltyGift.findMany({ where: { cardId }, orderBy: { unlockedAt: 'desc' }, take: 100 });
@@ -255,8 +251,6 @@ export class SurpriseService {
     return this.giftView(fresh, now, await this.prizesById([fresh.prizeId]));
   }
 
-  // ---------------------------------------------------------------- personnel
-
   /** Cadeaux demandés, en attente de validation, pour la fiche de table. */
   async pending(scope: Scope) {
     const gifts = await this.prisma.loyaltyGift.findMany({
@@ -299,8 +293,6 @@ export class SurpriseService {
     this.outbox.kick();
     return { validated: true };
   }
-
-  // ---------------------------------------------------------------- outils
 
   private async surpriseActive(establishmentId: string): Promise<boolean> {
     const program = await this.prisma.loyaltyProgram.findUnique({ where: { establishmentId }, select: { mode: true, isActive: true } });

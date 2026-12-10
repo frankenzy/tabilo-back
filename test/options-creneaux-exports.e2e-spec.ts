@@ -53,8 +53,6 @@ describe('Specs 038 à 041', () => {
 
   const today = () => new Date().toISOString().slice(0, 10);
 
-  // ------------------------------------------------------------------ 038
-
   it('CA-038-01 — créer des groupes d’options ; un groupe d’une option ou 5 groupes refusés', async () => {
     const { owner, menu, category, poisson } = await shop('Options création');
     expect(poisson.optionGroups.map((group) => group.name)).toEqual(['Taille', 'Accompagnement', 'Suppléments']);
@@ -118,8 +116,6 @@ describe('Specs 038 à 041', () => {
     expect(rows.find((row) => row.option === 'Gros')).toMatchObject({ quantity: 1, amountMinor: 2500 });
   });
 
-  // ------------------------------------------------------------------ 039
-
   it('CA-039-03 — disponible seulement sur un créneau', async () => {
     const { owner, menu, biere, order } = await shop('Créneau dispo');
     const now = new Date();
@@ -155,8 +151,6 @@ describe('Specs 038 à 041', () => {
     await send([ok, ok, ok, ok]).expect(400);
   });
 
-  // ------------------------------------------------------------------ 040
-
   it('CA-040-01 et CA-040-05 — CSV : BOM, point-virgule, total égal aux ventes ; journal', async () => {
     const { owner, biere, order, serve } = await shop('Export CSV');
     for (let i = 0; i < 3; i += 1) {
@@ -188,8 +182,6 @@ describe('Specs 038 à 041', () => {
     await t.prisma.tenant.updateMany({ where: { users: { some: { id: owner.userId } } }, data: { plan: 'essentiel' } });
     expect((await t.http.get(`${owner.base}/analytics/summary`).query({ from: today(), to: today() }).set(owner.auth).expect(403)).body.code).toBe('PLAN_FEATURE_LOCKED');
   });
-
-  // ------------------------------------------------------------------ 041
 
   it('CA-041-01 — acceptation obligatoire à l’inscription, version enregistrée', async () => {
     const body = { organizationName: 'Sans CGU SARL', establishmentName: 'Sans CGU', firstName: 'A', lastName: 'B', email: `${unique('cgu')}@example.test`, password: 'Motdepasse-solide-1' };

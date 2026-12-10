@@ -133,8 +133,6 @@ export class ServiceRequestsService {
     private readonly receipts: ReceiptsService,
   ) {}
 
-  // ---------------------------------------------------------------- lecture
-
   async list(scope: Scope, query: ListRequestsQuery): Promise<Page<RequestView>> {
     const where: Prisma.ServiceRequestWhereInput = {
       tenantId: scope.tenantId,
@@ -206,8 +204,6 @@ export class ServiceRequestsService {
     return tx.serviceRequest.findUnique({ where: { id: requestId }, include: REQUEST_INCLUDE });
   }
 
-  // ------------------------------------------------------ création (personnel)
-
   async createByStaff(scope: Scope, dto: CreateStaffRequestDto): Promise<RequestView> {
     const id = await this.prisma.$transaction(async (tx) => {
       const table = await tx.diningTable.findFirst({
@@ -239,8 +235,6 @@ export class ServiceRequestsService {
     this.outbox.kick();
     return this.view(id);
   }
-
-  // --------------------------------------------------------- création (client)
 
   async createByGuest(
     guest: GuestSession,
@@ -417,8 +411,6 @@ export class ServiceRequestsService {
     const request = await this.prisma.serviceRequest.findUniqueOrThrow({ where: { id }, include: REQUEST_INCLUDE });
     return toGuestRequestView(request);
   }
-
-  // ------------------------------------------------------------- transitions
 
   /** Accepter : depuis « en attente » (auto-affectation) ou depuis « affectée » (par son destinataire). */
   async accept(scope: Scope, id: string): Promise<RequestView> {
@@ -829,8 +821,6 @@ export class ServiceRequestsService {
     return true;
   }
 
-  // ------------------------------------------------------------------ étapes
-
   private async mutate(
     scope: Scope,
     id: string,
@@ -1047,8 +1037,6 @@ export class ServiceRequestsService {
     await this.openAssignment(tx, current, assigneeId, actor.id, reason);
     return next;
   }
-
-  // ----------------------------------------------------------------- outils
 
   private async insert(
     tx: Tx,

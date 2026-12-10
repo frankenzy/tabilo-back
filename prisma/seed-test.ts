@@ -22,8 +22,6 @@ import { SYSTEM_ROLES } from '../src/commons/constants/permissions';
 
 const prisma = new PrismaClient();
 
-// ------------------------------------------------------------------ catalogue (mock.json)
-
 interface MockItem {
   nom: string;
   categorie: string;
@@ -117,8 +115,6 @@ const PHOTOS: Record<string, string> = {
   Flag: 'biere',
 };
 
-// ------------------------------------------------------------------ enseignes
-
 interface Brand {
   name: string;
   domain: string;
@@ -194,8 +190,6 @@ const REQUEST_TYPES = [
 ];
 
 const SEATS = [2, 4, 4, 4, 6, 8];
-
-// ------------------------------------------------------------------ création
 
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') throw new Error('Le jeu de test est interdit en production.');

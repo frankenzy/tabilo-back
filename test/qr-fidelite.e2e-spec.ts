@@ -12,8 +12,6 @@ describe('Specs 042 et 043', () => {
   });
   afterAll(() => t.close());
 
-  // ------------------------------------------------------------------ 042
-
   it('CA-042-01 et CA-042-04 — QR d’une zone, correction H, QR régénérés à imprimer', async () => {
     const owner = await registerTenant(t, 'QR imprimables');
     const first = await createTable(t, owner, '1');
@@ -29,8 +27,6 @@ describe('Specs 042 et 043', () => {
     const toPrint = (await list()).filter((qr) => qr.printedAt === null).map((qr) => qr.tableId);
     expect(toPrint).toEqual([second.tableId]);
   });
-
-  // ------------------------------------------------------------------ 043
 
   async function shop(name: string) {
     const owner = await registerTenant(t, name);

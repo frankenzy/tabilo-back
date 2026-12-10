@@ -120,8 +120,6 @@ export class FloorService {
     private readonly plans: PlanService,
   ) {}
 
-  // ------------------------------------------------------------------ zones
-
   async overview(scope: Scope): Promise<AreaView[]> {
     const areas = await this.prisma.diningArea.findMany({
       where: { ...this.where(scope), archivedAt: null },
@@ -355,8 +353,6 @@ export class FloorService {
     });
   }
 
-  // ----------------------------------------------------------------- tables
-
   async createTable(scope: Scope, dto: { areaId: string; label: string; seats?: number }) {
     await this.findArea(scope, dto.areaId);
     // Spec 034, R3 : tables de l'établissement dans la limite de la formule.
@@ -402,8 +398,6 @@ export class FloorService {
     });
     this.outbox.kick();
   }
-
-  // --------------------------------------------------------------- QR codes
 
   async qrCodes(scope: Scope, tableId?: string): Promise<QrView[]> {
     const codes = await this.prisma.qrCode.findMany({
@@ -456,8 +450,6 @@ export class FloorService {
     return qr;
   }
 
-  // --------------------------------------------------------------- sessions
-
   /** Ferme toutes les sessions ouvertes d'une table (départ des clients). */
   async closeSessions(scope: Scope, tableId: string): Promise<{ closed: number }> {
     await this.findTable(scope, tableId);
@@ -488,8 +480,6 @@ export class FloorService {
     await this.outbox.add(tx, scope, 'session.closed', { sessionIds, actorId: scope.userId });
     return sessionIds.length;
   }
-
-  // ----------------------------------------------------------------- outils
 
   private where(scope: Scope) {
     return { tenantId: scope.tenantId, establishmentId: scope.establishmentId };
