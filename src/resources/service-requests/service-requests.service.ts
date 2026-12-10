@@ -83,7 +83,6 @@ export interface FrozenChoice {
   name: string;
 }
 
-/** Ce qu'un client peut créer : une demande de service, ou une commande depuis la carte. */
 export type GuestCreateInput =
   | { kind: 'service'; requestTypeId: string; note?: string; quantity?: number }
   | {
@@ -754,7 +753,6 @@ export class ServiceRequestsService {
     });
   }
 
-  /** Transférer une demande en cours à un collègue (in_progress → assigned). */
   async transfer(scope: Scope, id: string, dto: AssignRequestDto): Promise<RequestView> {
     return this.mutate(scope, id, async (tx, current) => {
       this.assertOwnerOrSupervisor(scope, current);

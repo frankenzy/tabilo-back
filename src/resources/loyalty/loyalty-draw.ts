@@ -17,7 +17,6 @@ export interface DrawablePrize {
   id: string;
   weight: number;
   monthlyStock: number | null;
-  /** Tirages du mois en cours. */
   drawnThisMonth: number;
 }
 

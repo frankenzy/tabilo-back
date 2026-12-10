@@ -59,7 +59,6 @@ function readMock(): { boissons: MockItem[]; plats: MockItem[] } {
 
 /** Rubriques : libellé affiché, pictogramme (liste fermée de la spec 003) et prix par défaut en F CFA. */
 const CATEGORIES: Record<string, { name: string; icon: string; price: number }> = {
-  // plats
   plat_local: { name: 'Plats locaux', icon: 'utensils', price: 2500 },
   poisson: { name: 'Poissons', icon: 'fish', price: 4000 },
   volaille: { name: 'Volailles', icon: 'drumstick', price: 3500 },
@@ -68,7 +67,6 @@ const CATEGORIES: Record<string, { name: string; icon: string; price: number }> 
   riz: { name: 'Riz', icon: 'salad', price: 2000 },
   sauce: { name: 'Sauces', icon: 'soup', price: 2000 },
   accompagnement: { name: 'Accompagnements', icon: 'banana', price: 500 },
-  // boissons
   eau: { name: 'Eaux', icon: 'glass-water', price: 500 },
   sucrerie: { name: 'Sucreries', icon: 'cup-soda', price: 500 },
   malt: { name: 'Malts', icon: 'cup-soda', price: 700 },
@@ -103,7 +101,6 @@ const PRICES: Record<string, number> = {
   Whisky: 3000,
 };
 
-/** Photos libres de droits déjà fournies (prisma/demo-images, voir CREDITS.md). */
 const PHOTOS: Record<string, string> = {
   Garba: 'garba',
   'Attieke poisson braise': 'attieke-poisson',
@@ -240,7 +237,6 @@ async function main(): Promise<void> {
       ],
     });
 
-    // Carte : une rubrique par catégorie du mock retenue pour l'enseigne.
     let items = 0;
     for (const [position, key] of brand.categories.entries()) {
       const def = CATEGORIES[key];

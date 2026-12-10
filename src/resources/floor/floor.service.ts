@@ -108,7 +108,6 @@ export interface QrView {
   createdAt: string;
 }
 
-/** Zones, tables, QR codes et fermeture des sessions de table. */
 @Injectable()
 export class FloorService {
   constructor(
@@ -449,7 +448,6 @@ export class FloorService {
     return qr;
   }
 
-  /** Ferme toutes les sessions ouvertes d'une table (départ des clients). */
   async closeSessions(scope: Scope, tableId: string): Promise<{ closed: number }> {
     await this.findTable(scope, tableId);
     const closed = await this.prisma.$transaction(async (tx) => {

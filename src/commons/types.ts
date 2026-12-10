@@ -1,7 +1,6 @@
 import type { FastifyRequest } from 'fastify';
 import type { PermissionKey } from './constants/permissions';
 
-/** Utilisateur identifié par son jeton d'accès. */
 export interface AuthUser {
   id: string;
   tenantId: string;
@@ -20,7 +19,6 @@ export interface Scope {
   ip?: string;
 }
 
-/** Session de table authentifiée par son jeton opaque. */
 export interface GuestSession {
   id: string;
   tenantId: string;

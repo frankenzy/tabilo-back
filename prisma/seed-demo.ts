@@ -105,7 +105,6 @@ async function main(): Promise<void> {
     ]],
   ];
   const menu: { id: string; name: string; priceMinor: number }[] = [];
-  /** Photo libre de droits (prisma/demo-images, voir CREDITS.md), si le jeu en prévoit une. */
   const photo = async (name: string) => {
     const data = demoPhoto(name);
     return data ? (await prisma.menuImage.create({ data: { ...scoped, mime: 'image/jpeg', data } })).id : null;
@@ -119,7 +118,6 @@ async function main(): Promise<void> {
       if (isAvailable) menu.push({ id: item.id, name: itemName, priceMinor });
     }
   }
-  /** Une à trois lignes tirées de la carte, quantités de 1 à 3. */
   const randomLines = () => {
     const chosen = [...menu].sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 3));
     return chosen.map((item) => ({ menuItemId: item.id, name: item.name, unitPriceMinor: item.priceMinor, quantity: 1 + Math.floor(Math.random() * 3) }));
@@ -147,7 +145,6 @@ async function main(): Promise<void> {
     }
   }
 
-  /** Crée une demande dans l'état voulu, avec ses horodatages et ses événements cohérents. */
   async function request(
     createdAt: Date,
     status: RequestStatus,
@@ -204,7 +201,6 @@ async function main(): Promise<void> {
     await prisma.serviceRequestEvent.createMany({ data: events });
   }
 
-  // Sept jours d'historique : services du midi et du soir.
   const now = Date.now();
   for (let day = 7; day >= 1; day -= 1) {
     const count = Math.round(between(14, 30));
@@ -216,7 +212,6 @@ async function main(): Promise<void> {
       await request(createdAt, Math.random() < 0.07 ? 'cancelled' : 'resolved', { order: Math.random() < 0.4 });
     }
   }
-  // Aujourd'hui : quelques demandes terminées et la situation en cours.
   for (let i = 0; i < 9; i += 1) await request(new Date(now - between(40, 180) * 60_000), 'resolved', { order: i % 3 === 0 });
   await request(new Date(now - 90_000), 'pending', { table: 3, order: true });
   await request(new Date(now - 240_000), 'accepted', { table: 11, order: true, acceptAfter: 60 });

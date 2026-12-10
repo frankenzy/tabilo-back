@@ -11,7 +11,7 @@ import { conflict, notFound } from '../../commons/utils/errors';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
-/** Icônes proposées au gérant. Le frontend associe chaque clé à une icône Lucide. */
+/** Le frontend associe chaque clé à une icône Lucide. */
 export const REQUEST_TYPE_ICONS = [
   'bell', 'droplet', 'receipt', 'life-buoy', 'message-circle', 'utensils', 'coffee', 'ice-cream',
   'wine', 'sparkles', 'baby', 'accessibility', 'flame', 'shopping-bag',

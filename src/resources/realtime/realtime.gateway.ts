@@ -17,8 +17,6 @@ const tableRoom = (tableId: string) => `table:${tableId}`;
 const sessionRoom = (sessionId: string) => `session:${sessionId}`;
 
 /**
- * Passerelle temps réel (Socket.IO).
- *
  * Aucune connexion anonyme : la poignée de main exige soit un jeton d'accès du personnel
  * et un établissement dont il est membre, soit un jeton de session de table valide.
  * Les salons sont attribués par le serveur ; un client ne peut pas en rejoindre un lui-même
@@ -109,7 +107,6 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
         this.server.to(sessionRoom(sessionId)).emit(event.type, { eventId: event.eventId });
         this.server.in(sessionRoom(sessionId)).disconnectSockets(true);
       }
-      // Le personnel rafraîchit la vue « Tables » et la fiche de table.
       this.server.to(staffRoom(event.establishmentId)).emit('session.changed', { eventId: event.eventId, type: event.type });
       return;
     }
@@ -145,7 +142,6 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
     }
   }
 
-  /** Supervision. */
   connectedClients(): number {
     return this.server?.engine?.clientsCount ?? 0;
   }

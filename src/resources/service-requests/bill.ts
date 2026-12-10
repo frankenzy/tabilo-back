@@ -46,7 +46,6 @@ export interface BillSummary {
 
 type Reader = Pick<Tx, 'serviceRequest'>;
 
-/** Montant dû et commandes en cours, par session. */
 export async function billSummaries(db: Reader, sessionIds: string[]): Promise<Map<string, BillSummary>> {
   const summaries = new Map<string, BillSummary>(sessionIds.map((id) => [id, { dueMinor: 0, pendingOrders: 0 }]));
   if (sessionIds.length === 0) return summaries;

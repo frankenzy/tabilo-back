@@ -1,7 +1,6 @@
 import { Prisma, RequestTypeKind } from '@prisma/client';
 import type { BillSummary } from './bill';
 
-/** Projection chargée pour toute vue d'une demande. */
 export const REQUEST_INCLUDE = {
   table: { select: { id: true, label: true } },
   area: { select: { id: true, name: true } },
@@ -36,7 +35,6 @@ export interface OrderLineView {
   offeredAt: Date | null;
 }
 
-/** Vue destinée au personnel. */
 export interface RequestView {
   id: string;
   status: RequestWithRelations['status'];

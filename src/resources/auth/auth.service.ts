@@ -73,7 +73,6 @@ export class AuthService {
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
-  /** Inscription d'un nouveau client : tenant, premier établissement, compte propriétaire. */
   async register(dto: RegisterDto, client: ClientContext): Promise<IssuedTokens> {
     const existing = await this.prisma.user.findUnique({ where: { email: dto.email }, select: { id: true } });
     if (existing) throw conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse e-mail.');

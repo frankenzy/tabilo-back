@@ -107,7 +107,6 @@ function assertPromo(priceMinor: number, promoPriceMinor: number | null | undefi
   }
 }
 
-/** Décode et contrôle une photo : type annoncé autorisé, taille, signature binaire conforme au type. */
 export function decodeImage(dto: { mime: string; data: string }, maxBytes = MAX_IMAGE_BYTES): Buffer<ArrayBuffer> {
   const matches = IMAGE_SIGNATURES[dto.mime];
   if (!matches) throw unprocessable('IMAGE_TYPE_UNSUPPORTED', 'Format accepté : JPEG, PNG ou WebP.');
@@ -144,7 +143,6 @@ function toItemView({ bundleGroups, promoSlots, availabilitySlots, ...item }: It
   };
 }
 
-/** Carte de l'établissement : rubriques, articles, prix, disponibilité et photos. */
 @Injectable()
 export class MenuService {
   constructor(
@@ -273,7 +271,7 @@ export class MenuService {
     });
   }
 
-  /** Remplace la photo d'un article. L'image arrive déjà réduite par le navigateur. */
+  /** L'image arrive déjà réduite par le navigateur. */
   async setImage(scope: Scope, itemId: string, dto: { mime: string; data: string }): Promise<MenuItemView> {
     const item = await this.findItem(scope, itemId);
     const bytes = decodeImage(dto);

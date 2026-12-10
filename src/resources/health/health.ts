@@ -9,7 +9,6 @@ import { TasksService } from '../../tasks/tasks.service';
 import { OutboxService } from '../outbox/outbox.service';
 
 /**
- * Sondes de santé.
  *  - /health/live  : le processus répond (redémarrage par l'orchestrateur sinon) ;
  *  - /health/ready : PostgreSQL joignable. Redis est signalé « dégradé » sans rendre
  *    l'instance indisponible : l'application fonctionne sans lui.

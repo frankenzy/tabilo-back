@@ -31,7 +31,7 @@ import { LoyaltyModule } from './resources/loyalty/loyalty';
 import { ReceiptsModule } from './resources/receipts/receipts';
 
 /**
- * Monolithe modulaire. Ordre des gardes globaux : limitation de débit, puis accès
+ * Ordre des gardes globaux : limitation de débit, puis accès
  * (identification → périmètre établissement → permissions).
  */
 @Module({

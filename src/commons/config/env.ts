@@ -1,5 +1,4 @@
 /**
- * Lecture et validation des variables d'environnement.
  * L'application refuse de démarrer si une valeur obligatoire manque ou est faible :
  * aucun secret par défaut n'est embarqué dans le code.
  */

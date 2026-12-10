@@ -172,7 +172,6 @@ export class OutboxService {
     }
   }
 
-  /** Supervision : nombre d'événements en attente et âge du plus ancien. */
   async backlog(): Promise<{ pending: number; oldestSeconds: number | null }> {
     const [pending, oldest] = await Promise.all([
       this.prisma.outboxEvent.count({ where: { publishedAt: null } }),

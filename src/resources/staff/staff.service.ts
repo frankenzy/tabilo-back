@@ -61,7 +61,6 @@ export class StaffService {
   }
 
   /**
-   * Crée un membre avec un mot de passe initial choisi par le gérant.
    * Le membre doit le changer à sa première connexion (mustChangePassword).
    */
   async create(scope: Scope, dto: CreateStaffInput): Promise<StaffView> {

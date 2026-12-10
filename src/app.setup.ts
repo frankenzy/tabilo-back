@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
 import { AppEnv, loadEnv } from './commons/config/env';
 
-/** Construit l'application. Partagé par main.ts et les tests d'intégration. */
+/** Partagé par main.ts et les tests d'intégration. */
 export async function createApp(): Promise<{ app: NestFastifyApplication; env: AppEnv }> {
   const env = loadEnv();
   const adapter = new FastifyAdapter({

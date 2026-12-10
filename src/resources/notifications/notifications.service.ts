@@ -45,7 +45,6 @@ export class NotificationsService implements OnModuleInit {
     let recipients: string[];
     let title: string;
     if (isAssignment) {
-      // Pas de notification pour une auto-affectation.
       if (!event.assigneeId || event.assigneeId === event.actorId) return;
       recipients = [event.assigneeId];
       title = event.type === 'request.transferred' ? 'Demande transférée' : 'Demande affectée';

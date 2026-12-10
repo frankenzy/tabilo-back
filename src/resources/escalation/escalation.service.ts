@@ -76,7 +76,6 @@ export class EscalationService {
     });
   }
 
-  /** Délais (en secondes) auxquels une demande de ce type peut devoir être escaladée. */
   async delaysFor(establishmentId: string, requestTypeId: string): Promise<number[]> {
     const rules = await this.prisma.escalationRule.findMany({
       where: {

@@ -8,7 +8,7 @@ import { forbidden, unauthorized } from '../utils/errors';
 
 export const SESSION_HEADER = 'x-table-session';
 
-/** Résout un jeton de session de table. Partagé par le garde HTTP et la passerelle WebSocket. */
+/** Partagé par le garde HTTP et la passerelle WebSocket. */
 @Injectable()
 export class GuestSessionResolver {
   constructor(private readonly prisma: PrismaService) {}
