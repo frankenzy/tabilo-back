@@ -55,6 +55,26 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
       expect(audit).toBe(1);
     });
 
+    it('verrouille aussi quand les mauvais mots de passe arrivent en même temps', async () => {
+      const victim = await registerTenant(t, 'Rafale');
+      await Promise.all(
+        Array.from({ length: 20 }, () => t.http.post('/api/v1/auth/login').send({ email: victim.email, password: 'mauvais-mot-de-passe' })),
+      );
+      const locked = await t.http.post('/api/v1/auth/login').send({ email: victim.email, password: PASSWORD });
+      expect(locked.body.code).toBe('ACCOUNT_LOCKED');
+    });
+
+    it("lit l'adresse IP ajoutée par le proxy, pas celle annoncée par le client", async () => {
+      const victim = await registerTenant(t, 'Proxy');
+      await t.http
+        .post('/api/v1/auth/login')
+        .set('X-Forwarded-For', '6.6.6.6, 203.0.113.7')
+        .send({ email: victim.email, password: 'mauvais-mot-de-passe' })
+        .expect(401);
+      const failed = await t.prisma.auditLog.findFirst({ where: { actorId: victim.userId, action: 'security.login_failed' } });
+      expect(failed?.ip).toBe('203.0.113.7');
+    });
+
     it('fait tourner le refresh token et révoque la famille en cas de réutilisation', async () => {
       const login = await t.http.post('/api/v1/auth/login').send({ email: b.email, password: PASSWORD }).expect(200);
       const first = login.headers['set-cookie'][0].split(';')[0];

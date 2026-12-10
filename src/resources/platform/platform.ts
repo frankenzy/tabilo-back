@@ -154,12 +154,18 @@ export class PlatformService {
       throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
     }
     if (!(await argon2.verify(admin.passwordHash, dto.password))) {
-      const failed = admin.failedLoginCount + 1;
-      const lock = failed >= MAX_FAILED;
-      await this.prisma.platformAdmin.update({
+      // Incrément fait par la base : des tentatives simultanées ne peuvent pas écraser le compteur.
+      const { failedLoginCount } = await this.prisma.platformAdmin.update({
         where: { id: admin.id },
-        data: { failedLoginCount: lock ? 0 : failed, lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
       });
+      if (failedLoginCount >= MAX_FAILED) {
+        await this.prisma.platformAdmin.update({
+          where: { id: admin.id },
+          data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
+        });
+      }
       throw invalid();
     }
     const token = randomToken(48);

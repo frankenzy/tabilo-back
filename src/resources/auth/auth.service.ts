@@ -132,15 +132,19 @@ export class AuthService {
     }
     const valid = await argon2.verify(user.passwordHash, dto.password);
     if (!valid) {
-      const failed = user.failedLoginCount + 1;
-      const lock = failed >= MAX_FAILED_LOGINS;
-      await this.prisma.user.update({
+      // Incrément fait par la base : des tentatives simultanées ne peuvent pas écraser le compteur.
+      const { failedLoginCount } = await this.prisma.user.update({
         where: { id: user.id },
-        data: {
-          failedLoginCount: lock ? 0 : failed,
-          lockedUntil: lock ? new Date(Date.now() + LOCK_MINUTES * 60_000) : null,
-        },
+        data: { failedLoginCount: { increment: 1 } },
+        select: { failedLoginCount: true },
       });
+      const lock = failedLoginCount >= MAX_FAILED_LOGINS;
+      if (lock) {
+        await this.prisma.user.update({
+          where: { id: user.id },
+          data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
+        });
+      }
       await this.audit.recordSafely({
         action: lock ? 'security.account_locked' : 'security.login_failed',
         tenantId: user.tenantId,

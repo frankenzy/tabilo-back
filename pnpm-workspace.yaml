@@ -5,3 +5,7 @@ allowBuilds:
   argon2: true
   msgpackr-extract: true
   prisma: true
+
+# Audit sécurité 2026-12-10 : socket.io-adapter et engine.io-client tirent encore ws 8.21.3 (déni de service corrigé en 8.23.0).
+overrides:
+  ws: '>=8.23.0 <9'
