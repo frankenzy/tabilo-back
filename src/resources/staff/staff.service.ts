@@ -94,7 +94,6 @@ export class StaffService {
 
   async update(scope: Scope, userId: string, dto: UpdateStaffInput): Promise<StaffView> {
     const membership = await this.find(scope, userId);
-    // Seul un propriétaire peut modifier un propriétaire.
     if (membership.role.key === 'owner' && scope.roleKey !== 'owner') {
       throw forbidden('OWNER_PROTECTED', 'Seul un propriétaire peut modifier ce compte.');
     }

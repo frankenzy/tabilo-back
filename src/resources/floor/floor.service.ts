@@ -78,7 +78,6 @@ export interface OccupationSessionView {
 /** Spec 020, R2 et R4 : ce que la fiche d'une table montre de son occupation. */
 export interface TableOccupationView {
   tableId: string;
-  /** Devise de l'établissement, pour les montants. */
   currency: string;
   /** Arrivée des clients (même règle que la vue « Tables », spec 006, R4) ; NULL si la table est libre. */
   occupiedSince: string | null;
