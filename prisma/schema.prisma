@@ -504,6 +504,7 @@ model TableSession {
 
   @@index([tableId, status])
   @@index([status, expiresAt])
+  @@index([establishmentId, status, lastActivityAt])
 }
 
 /// Type de demande configurable par établissement.
