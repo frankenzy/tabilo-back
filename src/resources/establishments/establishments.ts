@@ -14,7 +14,6 @@ import { MenuImageDto } from '../menu/menu.controller';
 import { BRAND_COLORS, LOGO_MAX_BYTES, WELCOME_MAX } from './branding';
 import { createEstablishmentDefaults } from './defaults';
 
-/** Devises proposées pour les prix de la carte. */
 export const CURRENCIES = ['XOF', 'XAF', 'EUR', 'USD', 'MAD', 'GNF', 'NGN', 'GHS', 'CDF', 'TND', 'DZD', 'CAD', 'CHF', 'GBP'] as const;
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);

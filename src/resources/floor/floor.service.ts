@@ -78,7 +78,6 @@ export interface OccupationSessionView {
 /** Spec 020, R2 et R4 : ce que la fiche d'une table montre de son occupation. */
 export interface TableOccupationView {
   tableId: string;
-  /** Devise de l'établissement, pour les montants. */
   currency: string;
   /** Arrivée des clients (même règle que la vue « Tables », spec 006, R4) ; NULL si la table est libre. */
   occupiedSince: string | null;
@@ -109,7 +108,6 @@ export interface QrView {
   createdAt: string;
 }
 
-/** Zones, tables, QR codes et fermeture des sessions de table. */
 @Injectable()
 export class FloorService {
   constructor(
@@ -119,8 +117,6 @@ export class FloorService {
     @Inject(APP_ENV) private readonly env: AppEnv,
     private readonly plans: PlanService,
   ) {}
-
-  // ------------------------------------------------------------------ zones
 
   async overview(scope: Scope): Promise<AreaView[]> {
     const areas = await this.prisma.diningArea.findMany({
@@ -355,8 +351,6 @@ export class FloorService {
     });
   }
 
-  // ----------------------------------------------------------------- tables
-
   async createTable(scope: Scope, dto: { areaId: string; label: string; seats?: number }) {
     await this.findArea(scope, dto.areaId);
     // Spec 034, R3 : tables de l'établissement dans la limite de la formule.
@@ -402,8 +396,6 @@ export class FloorService {
     });
     this.outbox.kick();
   }
-
-  // --------------------------------------------------------------- QR codes
 
   async qrCodes(scope: Scope, tableId?: string): Promise<QrView[]> {
     const codes = await this.prisma.qrCode.findMany({
@@ -456,9 +448,6 @@ export class FloorService {
     return qr;
   }
 
-  // --------------------------------------------------------------- sessions
-
-  /** Ferme toutes les sessions ouvertes d'une table (départ des clients). */
   async closeSessions(scope: Scope, tableId: string): Promise<{ closed: number }> {
     await this.findTable(scope, tableId);
     const closed = await this.prisma.$transaction(async (tx) => {
@@ -488,8 +477,6 @@ export class FloorService {
     await this.outbox.add(tx, scope, 'session.closed', { sessionIds, actorId: scope.userId });
     return sessionIds.length;
   }
-
-  // ----------------------------------------------------------------- outils
 
   private where(scope: Scope) {
     return { tenantId: scope.tenantId, establishmentId: scope.establishmentId };

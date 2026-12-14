@@ -21,8 +21,6 @@ interface EscalationJob {
 }
 
 /**
- * Traitements asynchrones.
- *
  * Deux mécanismes complémentaires :
  *  1. BullMQ (Redis) — un job différé par demande et par délai d'escalade, pour réagir à la seconde ;
  *  2. des balayages périodiques sur PostgreSQL — reprise de l'outbox, escalades dues,
@@ -77,7 +75,6 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
-  /** À la création d'une demande : programme une vérification à chaque délai d'escalade. */
   private async schedule(event: DomainEvent): Promise<void> {
     if (event.type !== 'request.created' || !event.requestId || !this.queue) return;
     try {
@@ -193,7 +190,6 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
     await this.guard('purge des données personnelles', () => this.privacy.purge());
   }
 
-  /** Purge quotidienne des données techniques sans valeur d'historique. */
   @Interval(24 * 3_600_000)
   async purge(): Promise<void> {
     if (this.skip()) return;

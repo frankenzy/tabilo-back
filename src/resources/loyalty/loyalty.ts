@@ -79,8 +79,6 @@ export class LoyaltyService {
     private readonly surprise: SurpriseService,
   ) {}
 
-  // ---------------------------------------------------------------- gérant
-
   async program(scope: Scope) {
     return this.prisma.loyaltyProgram.findUnique({ where: { establishmentId: scope.establishmentId } });
   }
@@ -170,8 +168,6 @@ export class LoyaltyService {
     this.outbox.kick();
     return { validated: true };
   }
-
-  // ---------------------------------------------------------------- client
 
   /**
    * R2 : le téléphone présente son jeton de carte ; sans jeton (ou jeton inconnu), une carte est créée et son jeton

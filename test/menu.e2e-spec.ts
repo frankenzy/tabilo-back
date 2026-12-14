@@ -53,8 +53,6 @@ describe('Spec 001 — carte et commandes', () => {
     return (types.body as { id: string; kind: string }[]).find((type) => type.kind === 'order')!.id;
   }
 
-  // ---------------------------------------------------------------- gestion
-
   describe('Gestion de la carte', () => {
     it('CA-001-01 — crée une rubrique en dernière position, vide, et l’inscrit au journal', async () => {
       const first = await category(owner, 'Entrées');
@@ -206,8 +204,6 @@ describe('Spec 001 — carte et commandes', () => {
     });
   });
 
-  // -------------------------------------------------- images de rubrique
-
   describe('Spec 003 — rubriques en images', () => {
     it('CA-003-02 — pictogramme par défaut, choisi à la création, modifiable ; hors liste refusé', async () => {
       const plain = await category(owner, 'Sans pictogramme');
@@ -245,8 +241,6 @@ describe('Spec 001 — carte et commandes', () => {
       await t.http.put(`${menu(intruder)}/categories/${fruits}/image`).set(intruder.auth).send({ mime: 'image/jpeg', data: jpeg() }).expect(404);
     });
   });
-
-  // ----------------------------------------------------------------- ordre
 
   describe('Ordre de la carte', () => {
     it('CA-001-27 — réordonne les articles d’une rubrique, visible au back-office et à table', async () => {
@@ -293,8 +287,6 @@ describe('Spec 001 — carte et commandes', () => {
       expect(byId.get(boissons)!.at(-1)).toBe(bissap);
     });
   });
-
-  // --------------------------------------------------------------- commande
 
   describe('Commande par le client', () => {
     let garba: string;
@@ -466,8 +458,6 @@ describe('Spec 001 — carte et commandes', () => {
     });
   });
 
-  // -------------------------------------------------------------- personnel
-
   describe('Traitement par le personnel', () => {
     const sockets: Socket[] = [];
     afterAll(() => sockets.forEach((s) => s.close()));
@@ -521,8 +511,6 @@ describe('Spec 001 — carte et commandes', () => {
       expect(await count(second.body.id)).toBe(1);
     });
   });
-
-  // ------------------------------------------------------------- suggestions
 
   describe('Spec 002 — suggestions « Souvent commandés avec »', () => {
     let shop: Account;
@@ -592,8 +580,6 @@ describe('Spec 001 — carte et commandes', () => {
     });
   });
 
-  // ------------------------------------------------------------------ eau
-
   describe('Spec 005 — demande d’eau avec quantité', () => {
     it('CA-005-06 — la quantité est enregistrée, visible du personnel et du client, bornée de 1 à 10', async () => {
       const guest = await openSession(t, (await createTable(t, owner)).code);
@@ -610,8 +596,6 @@ describe('Spec 001 — carte et commandes', () => {
       expect(call.body.request.quantity).toBeNull();
     });
   });
-
-  // ------------------------------------------------------------ statistiques
 
   describe('Statistiques de ventes', () => {
     let shop: Account;

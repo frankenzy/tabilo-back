@@ -13,7 +13,6 @@ const REFRESH_COOKIE = 'tabilo_rt';
 const COOKIE_PATH = '/api/v1/auth';
 
 /**
- * Authentification du personnel.
  * - Jeton d'accès court (JWT), renvoyé dans le corps et porté par l'en-tête Authorization :
  *   aucune requête métier n'est authentifiée par cookie, donc pas de CSRF sur l'API.
  * - Refresh token opaque en cookie HttpOnly, SameSite=Strict, limité au chemin /api/v1/auth.

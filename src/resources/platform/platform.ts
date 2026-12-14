@@ -31,8 +31,6 @@ const RESET_HOURS = 24;
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 
-// ------------------------------------------------------------------ DTO
-
 export class PlatformLoginDto {
   @ApiProperty() @Transform(({ value }) => (typeof value === 'string' ? value.trim().toLowerCase() : value)) @IsEmail()
   email: string;
@@ -97,8 +95,6 @@ export class ListTenantsQuery {
   q?: string;
 }
 
-// ------------------------------------------------------------------ garde
-
 interface PlatformRequest extends FastifyRequest {
   platformAdmin?: { id: string; name: string; email: string };
 }
@@ -128,8 +124,6 @@ function adminOf(request: FastifyRequest): { id: string; name: string; email: st
   if (!admin) throw new Error('PlatformGuard absent');
   return admin;
 }
-
-// ---------------------------------------------------------------- service
 
 @Injectable()
 export class PlatformService {
@@ -439,8 +433,6 @@ export class PlatformService {
     );
   }
 }
-
-// ------------------------------------------------------------ contrôleurs
 
 @ApiTags('Plateforme')
 @Public()

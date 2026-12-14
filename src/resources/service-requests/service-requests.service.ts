@@ -83,7 +83,6 @@ export interface FrozenChoice {
   name: string;
 }
 
-/** Ce qu'un client peut créer : une demande de service, ou une commande depuis la carte. */
 export type GuestCreateInput =
   | { kind: 'service'; requestTypeId: string; note?: string; quantity?: number }
   | {
@@ -132,8 +131,6 @@ export class ServiceRequestsService {
     private readonly plans: PlanService,
     private readonly receipts: ReceiptsService,
   ) {}
-
-  // ---------------------------------------------------------------- lecture
 
   async list(scope: Scope, query: ListRequestsQuery): Promise<Page<RequestView>> {
     const where: Prisma.ServiceRequestWhereInput = {
@@ -206,8 +203,6 @@ export class ServiceRequestsService {
     return tx.serviceRequest.findUnique({ where: { id: requestId }, include: REQUEST_INCLUDE });
   }
 
-  // ------------------------------------------------------ création (personnel)
-
   async createByStaff(scope: Scope, dto: CreateStaffRequestDto): Promise<RequestView> {
     const id = await this.prisma.$transaction(async (tx) => {
       const table = await tx.diningTable.findFirst({
@@ -239,8 +234,6 @@ export class ServiceRequestsService {
     this.outbox.kick();
     return this.view(id);
   }
-
-  // --------------------------------------------------------- création (client)
 
   async createByGuest(
     guest: GuestSession,
@@ -417,8 +410,6 @@ export class ServiceRequestsService {
     const request = await this.prisma.serviceRequest.findUniqueOrThrow({ where: { id }, include: REQUEST_INCLUDE });
     return toGuestRequestView(request);
   }
-
-  // ------------------------------------------------------------- transitions
 
   /** Accepter : depuis « en attente » (auto-affectation) ou depuis « affectée » (par son destinataire). */
   async accept(scope: Scope, id: string): Promise<RequestView> {
@@ -762,7 +753,6 @@ export class ServiceRequestsService {
     });
   }
 
-  /** Transférer une demande en cours à un collègue (in_progress → assigned). */
   async transfer(scope: Scope, id: string, dto: AssignRequestDto): Promise<RequestView> {
     return this.mutate(scope, id, async (tx, current) => {
       this.assertOwnerOrSupervisor(scope, current);
@@ -828,8 +818,6 @@ export class ServiceRequestsService {
     await this.outbox.add(tx, request, 'request.escalated', { requestId, ruleName });
     return true;
   }
-
-  // ------------------------------------------------------------------ étapes
 
   private async mutate(
     scope: Scope,
@@ -1047,8 +1035,6 @@ export class ServiceRequestsService {
     await this.openAssignment(tx, current, assigneeId, actor.id, reason);
     return next;
   }
-
-  // ----------------------------------------------------------------- outils
 
   private async insert(
     tx: Tx,

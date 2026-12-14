@@ -25,8 +25,6 @@ describe('Specs 034 à 037 — abonnements', () => {
   const setPlan = async (account: Account, plan: 'essentiel' | 'pro' | 'premium') =>
     t.prisma.tenant.update({ where: { id: (await tenantOf(account)).id }, data: { plan } });
 
-  // ------------------------------------------------------------------ 034
-
   it('CA-035-01 — l’inscription ouvre un essai Pro de 7 jours', async () => {
     const owner = await registerTenant(t, 'Essai');
     const tenant = await tenantOf(owner);
@@ -111,8 +109,6 @@ describe('Specs 034 à 037 — abonnements', () => {
     await t.http.get(`${manager.base}/subscription`).set(manager.auth).expect(403);
   });
 
-  // ------------------------------------------------------------------ 035
-
   it('CA-035-03 — en retard le lendemain de l’échéance, suspendu 7 jours plus tard', async () => {
     const owner = await registerTenant(t, 'Échéance');
     const tenant = await tenantOf(owner);
@@ -140,8 +136,6 @@ describe('Specs 034 à 037 — abonnements', () => {
     await t.http.get(`${owner.base}/subscription`).set(owner.auth).expect(200);
     await t.http.get('/api/v1/auth/me').set(owner.auth).expect(200);
   });
-
-  // ------------------------------------------------------------------ 036
 
   it('CA-036-01 — liste des comptes, filtre « En retard »', async () => {
     const owner = await registerTenant(t, unique('Retard'));
@@ -199,8 +193,6 @@ describe('Specs 034 à 037 — abonnements', () => {
     const body = JSON.stringify((await platform('get', `/tenants/${id}`).expect(200)).body);
     expect(body).not.toMatch(/menu|items|passwordHash|tokenHash/i);
   });
-
-  // ------------------------------------------------------------------ 037
 
   it('CA-037-01 et CA-035-05 — un paiement prolonge, rend actif et crée un reçu', async () => {
     const owner = await registerTenant(t, 'Paiement');

@@ -6,7 +6,6 @@ import { RedisService } from './redis/redis.service';
 import { AuditService } from './services/audit.service';
 import { PlanService } from './services/plan.service';
 
-/** Briques transverses : configuration validée, base de données, Redis, JWT, audit. */
 @Global()
 @Module({
   imports: [

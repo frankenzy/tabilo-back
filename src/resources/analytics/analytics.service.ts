@@ -184,7 +184,6 @@ export class AnalyticsService {
     private readonly plans: PlanService,
   ) {}
 
-  /** Situation de la salle à l'instant. */
   async live(scope: Scope) {
     const base = this.scopeSql(scope);
     const [counts] = await this.prisma.$queryRaw<
@@ -237,7 +236,6 @@ export class AnalyticsService {
     return { ...counts, today, staff, generatedAt: new Date().toISOString() };
   }
 
-  /** Rapport sur une période, avec filtres facultatifs par zone et par membre. */
   async report(scope: Scope, filters: ReportFilters) {
     if (filters.to <= filters.from) throw unprocessable('INVALID_RANGE', 'La période est invalide.');
     if (filters.to.getTime() - filters.from.getTime() > MAX_RANGE_DAYS * 86_400_000) {

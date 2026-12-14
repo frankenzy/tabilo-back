@@ -265,7 +265,6 @@ export class GuestService {
       // Spec 028 : « L'addition » reste parmi les demandes proposées ; `kind` la distingue côté téléphone.
       requestTypes: types.filter((type) => type.kind !== 'order'),
       menu: categories,
-      // La commande n'est proposée que si la carte existe et que le type « Commande » est actif.
       orderingEnabled: categories.length > 0 && types.some((type) => type.kind === 'order'),
       // Spec 012, R7 : « Souvent pris avec » dans la fiche d'un plat, si l'établissement l'a activé.
       pairingsEnabled: establishment.pairingsEnabled,

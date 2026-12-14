@@ -1,5 +1,5 @@
 /**
- * Catalogue des permissions. Source de vérité unique, versionnée avec le code.
+ * Source de vérité unique, versionnée avec le code.
  * Les rôles (système ou personnalisés) référencent ces clés.
  */
 export const PERMISSIONS = {

@@ -107,7 +107,6 @@ function assertPromo(priceMinor: number, promoPriceMinor: number | null | undefi
   }
 }
 
-/** Décode et contrôle une photo : type annoncé autorisé, taille, signature binaire conforme au type. */
 export function decodeImage(dto: { mime: string; data: string }, maxBytes = MAX_IMAGE_BYTES): Buffer<ArrayBuffer> {
   const matches = IMAGE_SIGNATURES[dto.mime];
   if (!matches) throw unprocessable('IMAGE_TYPE_UNSUPPORTED', 'Format accepté : JPEG, PNG ou WebP.');
@@ -144,7 +143,6 @@ function toItemView({ bundleGroups, promoSlots, availabilitySlots, ...item }: It
   };
 }
 
-/** Carte de l'établissement : rubriques, articles, prix, disponibilité et photos. */
 @Injectable()
 export class MenuService {
   constructor(
@@ -166,8 +164,6 @@ export class MenuService {
     const active = new Set(categories.flatMap((category) => category.items.filter((item) => !item.isBundle).map((item) => item.id)));
     return categories.map((category) => ({ ...category, items: category.items.map((item) => toItemView(item, active)) }));
   }
-
-  // -------------------------------------------------------------- rubriques
 
   async createCategory(scope: Scope, dto: { name: string; icon?: string }) {
     await this.assertCategoryNameFree(scope, dto.name);
@@ -202,8 +198,6 @@ export class MenuService {
       await this.log(tx, scope, 'menu_category.archived', 'MenuCategory', id);
     });
   }
-
-  // ---------------------------------------------------------------- articles
 
   async createItem(scope: Scope, { groups, optionGroups, ...input }: ItemInput): Promise<MenuItemView> {
     const dto = this.slotsData(input);
@@ -277,9 +271,7 @@ export class MenuService {
     });
   }
 
-  // ------------------------------------------------------------------ photos
-
-  /** Remplace la photo d'un article. L'image arrive déjà réduite par le navigateur. */
+  /** L'image arrive déjà réduite par le navigateur. */
   async setImage(scope: Scope, itemId: string, dto: { mime: string; data: string }): Promise<MenuItemView> {
     const item = await this.findItem(scope, itemId);
     const bytes = decodeImage(dto);
@@ -326,8 +318,6 @@ export class MenuService {
       return updated;
     });
   }
-
-  // ------------------------------------------------------------------- ordre
 
   /**
    * Réordonne les rubriques. `ids` doit contenir exactement les rubriques actives, sans doublon :
@@ -418,8 +408,6 @@ export class MenuService {
     if (!image) throw notFound('IMAGE_NOT_FOUND', 'Image introuvable.');
     return { mime: image.mime, data: Buffer.from(image.data) };
   }
-
-  // ----------------------------------------------------------------- outils
 
   private where(scope: Scope) {
     return { tenantId: scope.tenantId, establishmentId: scope.establishmentId };

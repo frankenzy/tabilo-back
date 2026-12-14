@@ -22,7 +22,6 @@ async function bootstrap(): Promise<void> {
 }
 
 bootstrap().catch((error: Error) => {
-  // Échec de démarrage : message explicite, code de sortie non nul.
   console.error(`Démarrage impossible : ${error.message}`);
   process.exit(1);
 });

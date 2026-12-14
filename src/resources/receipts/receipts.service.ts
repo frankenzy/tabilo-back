@@ -93,8 +93,6 @@ export class ReceiptsService {
     private readonly outbox: OutboxService,
   ) {}
 
-  // ------------------------------------------------------------ création
-
   /**
    * Spec 049, R1 : un reçu par geste de règlement, et pour « Régler la table » un reçu par session
    * (les commandes prises par le personnel, sans session, en forment un de plus). Appelé dans la
@@ -184,8 +182,6 @@ export class ReceiptsService {
     return receipts;
   }
 
-  // ------------------------------------------------------------ personnel
-
   /** R11 et CA-049-14 : sans limite de durée pour l'établissement. */
   async byNumber(scope: Scope, input: string): Promise<OrderReceiptView> {
     const number = normalizeReceiptNumber(input);
@@ -214,8 +210,6 @@ export class ReceiptsService {
     if (!row) throw receiptNotFound();
     return this.link(row.id, new Date(Date.now() + GUEST_ACCESS_MS));
   }
-
-  // ------------------------------------------------------------ client
 
   /**
    * R5 et R10 : les reçus de sa session, encore ouverts, du plus récent au plus ancien (spec 048).
