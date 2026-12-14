@@ -1,21 +1,19 @@
 /**
- * Données de DÉMONSTRATION — jamais en production.
- *
- * Crée un tenant « Démo TABILO » avec un établissement, une équipe, des tables, une carte et une
- * semaine de demandes et de commandes fictives, pour découvrir l'interface. Tout y est identifié comme démonstration.
+ * Jamais en production.
  *
  *   DEMO_PASSWORD='un-mot-de-passe-solide' pnpm seed:demo
  *
- * Relancer le script remplace le précédent tenant de démonstration.
+ * Relancer le script remplace chaque maquis de démonstration par un neuf : ses QR codes changent,
+ * ceux déjà imprimés ne marchent plus.
  */
 import { Prisma, PrismaClient, RequestStatus } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'node:crypto';
 import { SYSTEM_ROLES } from '../src/commons/constants/permissions';
+import { DemoBrand, LE_MAQUIS_DEMO, MAQUIS_INTERNAT } from './demo-brands';
 import { demoPhoto } from './demo-images';
 
 const prisma = new PrismaClient();
-const DEMO_TENANT = 'Démo TABILO';
 const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
 const between = (min: number, max: number) => min + Math.random() * (max - min);
 
@@ -32,33 +30,31 @@ async function main(): Promise<void> {
     else await prisma.role.create({ data: { ...data, key: definition.key } });
   }
   const roles = Object.fromEntries((await prisma.role.findMany({ where: { tenantId: null } })).map((r) => [r.key, r.id]));
+  const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
 
+  for (const brand of [MAQUIS_INTERNAT, LE_MAQUIS_DEMO]) await seedBrand(brand, roles, passwordHash);
+}
+
+async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwordHash: string): Promise<void> {
   // Remplace l'ancien tenant de démonstration. Les journaux append-only refusent toute
   // suppression : la base de démonstration se réinitialise donc en recréant un tenant neuf.
-  const previous = await prisma.tenant.findFirst({ where: { name: DEMO_TENANT } });
+  const previous = await prisma.tenant.findFirst({ where: { name: brand.tenant } });
   if (previous) {
     await prisma.user.updateMany({
       where: { tenantId: previous.id },
       data: { status: 'disabled' },
     });
     await prisma.$executeRaw`UPDATE "User" SET email = 'archive-' || id || '@demo.invalid' WHERE "tenantId" = ${previous.id}::uuid`;
-    await prisma.tenant.update({ where: { id: previous.id }, data: { name: `${DEMO_TENANT} (archivé)`, status: 'suspended' } });
+    await prisma.tenant.update({ where: { id: previous.id }, data: { name: `${brand.tenant} (archivé)`, status: 'suspended' } });
   }
 
-  const tenant = await prisma.tenant.create({ data: { name: DEMO_TENANT } });
+  const tenant = await prisma.tenant.create({ data: { name: brand.tenant } });
   const establishment = await prisma.establishment.create({
-    data: { tenantId: tenant.id, name: 'Le Maquis (démo)', timezone: 'Africa/Abidjan', address: 'Plateau, Abidjan', requestCooldownSeconds: 5 },
+    data: { tenantId: tenant.id, name: brand.establishment, timezone: 'Africa/Abidjan', address: brand.address, requestCooldownSeconds: 5 },
   });
   const scoped = { tenantId: tenant.id, establishmentId: establishment.id };
-  const passwordHash = await argon2.hash(password, { type: argon2.argon2id });
 
-  const people = [
-    { email: 'gerant@demo.tabilo.local', firstName: 'Awa', lastName: 'Koné', role: 'owner' },
-    { email: 'salle@demo.tabilo.local', firstName: 'Mariam', lastName: 'Diallo', role: 'manager' },
-    { email: 'koffi@demo.tabilo.local', firstName: 'Koffi', lastName: 'Yao', role: 'waiter' },
-    { email: 'fatou@demo.tabilo.local', firstName: 'Fatou', lastName: 'Bamba', role: 'waiter' },
-    { email: 'serge@demo.tabilo.local', firstName: 'Serge', lastName: 'Aka', role: 'waiter' },
-  ];
+  const people = brand.people.map((person) => ({ ...person, email: `${person.key}@${brand.domain}` }));
   const users: { id: string; role: string }[] = [];
   for (const person of people) {
     const user = await prisma.user.create({
@@ -85,31 +81,12 @@ async function main(): Promise<void> {
     data: { ...scoped, label: 'Commande', kind: 'order', icon: 'utensils', slaSeconds: 300, position: 100 },
   });
 
-  // Carte de démonstration (prix en F CFA, unité mineure = 1).
-  const menuDefs: [string, string, [string, string | null, number, boolean?][]][] = [
-    ['Plats', 'utensils', [
-      ['Garba', 'Attiéké, thon frit, piment', 1500],
-      ['Alloco poulet', 'Banane plantain frite, poulet braisé', 3000],
-      ['Attiéké poisson braisé', 'Carpe braisée, attiéké, oignons', 4500],
-      ['Kedjenou de poulet', 'Mijoté à l\'étouffée, riz blanc', 5000, false],
-    ]],
-    ['Boissons', 'cup-soda', [
-      ['Bissap', 'Jus d\'hibiscus maison', 500],
-      ['Gnamakoudji', 'Jus de gingembre maison', 500],
-      ['Eau minérale 1,5 L', null, 1000],
-      ['Bière locale 65 cl', null, 1500],
-    ]],
-    ['Desserts', 'ice-cream', [
-      ['Dêguê', 'Mil et lait caillé', 1000],
-      ['Salade de fruits', 'Fruits de saison', 1500],
-    ]],
-  ];
   const menu: { id: string; name: string; priceMinor: number }[] = [];
   const photo = async (name: string) => {
     const data = demoPhoto(name);
     return data ? (await prisma.menuImage.create({ data: { ...scoped, mime: 'image/jpeg', data } })).id : null;
   };
-  for (const [position, [name, icon, items]] of menuDefs.entries()) {
+  for (const [position, [name, icon, items]] of brand.menu.entries()) {
     const category = await prisma.menuCategory.create({ data: { ...scoped, name, icon, position, imageId: await photo(name) } });
     for (const [itemPosition, [itemName, description, priceMinor, isAvailable = true]] of items.entries()) {
       const item = await prisma.menuItem.create({
@@ -223,7 +200,7 @@ async function main(): Promise<void> {
   await request(new Date(now - 360_000), 'in_progress', { table: 10, type: 4, acceptAfter: 95 });
   await request(new Date(now - 150_000), 'in_progress', { table: 6, type: 1, acceptAfter: 40 });
 
-  console.log(`Jeu de démonstration créé : ${people.map((p) => p.email).join(', ')} (mot de passe : celui de DEMO_PASSWORD).`);
+  console.log(`${brand.establishment} : ${people.map((p) => p.email).join(', ')} (mot de passe : celui de DEMO_PASSWORD).`);
 }
 
 main()
