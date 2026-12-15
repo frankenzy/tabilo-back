@@ -228,8 +228,11 @@ describe('Specs 038 à 041', () => {
   });
 
   it('CA-041-04 et CA-041-05 — fermer, rétablir, puis effacer à la fin du délai', async () => {
-    const { owner, biere, order } = await shop(unique('Fermeture'));
-    await order([{ menuItemId: biere.id, quantity: 1 }]).expect(200);
+    const { owner, biere, guest, order, serve } = await shop(unique('Fermeture'));
+    const orderId = (await order([{ menuItemId: biere.id, quantity: 1 }]).expect(200)).body.request.id as string;
+    await serve(orderId);
+    const receiptId = (await t.http.post(`${owner.base}/requests/${orderId}/settle`).set(owner.auth).send({}).expect(200)).body.receipts[0].id as string;
+    await t.http.post(`/api/v1/guest/receipts/${receiptId}/link`).set(guest.headers).send({}).expect(200);
     const tenant = await t.prisma.tenant.findFirstOrThrow({ where: { users: { some: { id: owner.userId } } } });
     const platform = (path: string, body: object) => t.http.post(`/api/v1/platform${path}`).set('Cookie', cookie).send(body);
     await platform(`/tenants/${tenant.id}/payments`, { amountMinor: 35000, method: 'wave', reference: 'TX-9', months: 1, plan: 'pro' }).expect(201);
@@ -247,6 +250,8 @@ describe('Specs 038 à 041', () => {
     expect(await t.prisma.user.count({ where: { tenantId: tenant.id } })).toBe(0);
     expect(await t.prisma.serviceRequest.count({ where: { tenantId: tenant.id } })).toBe(0);
     expect(await t.prisma.establishment.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await t.prisma.orderReceipt.count({ where: { tenantId: tenant.id } })).toBe(0);
+    expect(await t.prisma.orderReceiptLink.count({ where: { receiptId } })).toBe(0);
     const payments = await t.prisma.subscriptionPayment.findMany({ where: { tenantId: tenant.id } });
     expect(payments).toHaveLength(1);
     expect(payments[0].reference).toBeNull();

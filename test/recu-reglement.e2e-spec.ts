@@ -130,6 +130,7 @@ describe('Spec 049 — reçu de règlement', () => {
     const again = (await t.http.get(`${owner.base}/receipts`).query({ number: receipt.number }).set(owner.auth).expect(200)).body as Receipt;
     expect(again.lines[0]).toMatchObject({ name: 'Poulet braisé', totalMinor: 4000 });
     expect(again.amountMinor).toBe(4000);
+    await expect(t.prisma.orderReceipt.delete({ where: { id: receipt.id } })).rejects.toThrow();
   });
 
   it('CA-049-07 — ligne offerte et prix promotionnel', async () => {
