@@ -21,6 +21,7 @@ const MIME_EXT: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'pn
  */
 const ERASE_ORDER = [
   'LoyaltyGift', 'LoyaltyPrizeDraw', 'LoyaltyPrize', 'LoyaltyStamp', 'LoyaltyRedemption', 'LoyaltyCard', 'LoyaltyProgram',
+  'OrderReceipt',
   'ServiceRequestEvent', 'ServiceRequestItemOffer', 'ServiceRequestItem', 'ServiceAssignment', 'Notification', 'UnpaidAlert', 'OutboxEvent',
   'ServiceRequest', 'TableSession', 'QrCode', 'EscalationRule', 'DiningTable', 'RequestType', 'DiningArea',
   'MenuOption', 'MenuOptionGroup', 'MenuBundleGroup', 'MenuItem', 'MenuCategory', 'Membership',
@@ -132,6 +133,8 @@ export class PrivacyService {
   async erase(tx: Tx, tenantId: string, now = new Date()): Promise<void> {
     // Seule exception aux tables append-only, limitée à cette transaction (migration `effacement`).
     await tx.$executeRaw`SELECT set_config('tabilo.allow_erasure', 'on', true)`;
+    await tx.$executeRaw`DELETE FROM "OrderReceiptLink" WHERE "receiptId" IN (SELECT id FROM "OrderReceipt" WHERE "tenantId" = ${tenantId}::uuid)`;
+    await tx.$executeRaw`DELETE FROM "OrderReceiptCounter" WHERE "establishmentId" IN (SELECT id FROM "Establishment" WHERE "tenantId" = ${tenantId}::uuid)`;
     for (const table of ERASE_ORDER) {
       await tx.$executeRawUnsafe(`DELETE FROM "${table}" WHERE "tenantId" = $1::uuid`, tenantId);
     }
