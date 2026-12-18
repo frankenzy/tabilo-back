@@ -6,6 +6,7 @@ import { PlanService } from '../../commons/services/plan.service';
 import { AuditService } from '../../commons/services/audit.service';
 import type { Scope } from '../../commons/types';
 import { conflict, notFound, unprocessable } from '../../commons/utils/errors';
+import { imageSize } from '../../commons/utils/image-size';
 
 export interface MenuItemView {
   id: string;
@@ -90,6 +91,8 @@ export interface ItemInput {
 }
 
 const MAX_IMAGE_BYTES = 300 * 1024;
+/** Le navigateur réduit les photos à 1 024 px avant l'envoi : marge pour un autre client. */
+const MAX_IMAGE_SIDE = 2048;
 
 /** Signatures de fichier acceptées : le type annoncé doit correspondre au contenu réel. */
 const IMAGE_SIGNATURES: Record<string, (bytes: Buffer) => boolean> = {
@@ -115,6 +118,12 @@ export function decodeImage(dto: { mime: string; data: string }, maxBytes = MAX_
     throw unprocessable('IMAGE_TOO_LARGE', `L’image dépasse ${Math.round(maxBytes / 1024)} Ko.`);
   }
   if (!matches(bytes)) throw unprocessable('IMAGE_INVALID', "Ce fichier n'est pas une image valide.");
+  // Une image très compressée peut cacher des milliards de pixels, que les téléphones clients décoderaient.
+  const size = imageSize(bytes, dto.mime);
+  if (!size) throw unprocessable('IMAGE_INVALID', "Ce fichier n'est pas une image valide.");
+  if (Math.max(size.width, size.height) > MAX_IMAGE_SIDE) {
+    throw unprocessable('IMAGE_TOO_LARGE', `L’image dépasse ${MAX_IMAGE_SIDE} pixels de côté.`);
+  }
   return bytes;
 }
 

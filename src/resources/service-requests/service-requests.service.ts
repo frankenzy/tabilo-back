@@ -122,6 +122,8 @@ export interface SettleResult {
 
 export type SettledView = RequestView & { receipts: OrderReceiptView[] };
 
+const TABLE_REQUESTS_LOCK = 7;
+
 @Injectable()
 export class ServiceRequestsService {
   constructor(
@@ -249,6 +251,9 @@ export class ServiceRequestsService {
       if (!session || session.status !== 'open' || session.expiresAt <= new Date()) {
         throw forbidden('TABLE_SESSION_CLOSED', 'Cette session de table est fermée. Scannez à nouveau le QR code.');
       }
+      // Verrou des demandes de la table : les plafonds par table tiennent entre téléphones différents.
+      // Clé distincte de celle de l'ouverture de session, qui verrouille des sessions : pas d'interblocage.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${guest.tableId}::text, ${TABLE_REQUESTS_LOCK}::bigint))`;
 
       if (idempotencyKey) {
         const replay = await tx.serviceRequest.findUnique({

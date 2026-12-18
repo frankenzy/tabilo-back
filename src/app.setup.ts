@@ -40,6 +40,12 @@ export async function createApp(): Promise<{ app: NestFastifyApplication; env: A
     allowedHeaders: ['content-type', 'authorization', 'x-table-session', 'idempotency-key'],
     maxAge: 600,
   });
+  // PostgreSQL refuse le caractère NUL dans un texte : sans ce filtre, une note qui en contient finissait en erreur 500.
+  app.getHttpAdapter().getInstance().addHook('preValidation', async (request, reply) => {
+    if (request.body !== undefined && JSON.stringify(request.body).includes('\\u0000')) {
+      await reply.code(400).send({ statusCode: 400, code: 'VALIDATION_FAILED', message: 'Caractère non autorisé dans le texte.', requestId: String(request.id) });
+    }
+  });
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI });
   app.useGlobalPipes(
