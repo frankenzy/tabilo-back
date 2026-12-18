@@ -155,6 +155,7 @@ export class PlatformService {
       WHERE id = ${admin.id}::uuid AND ("lockedUntil" IS NULL OR "lockedUntil" <= now()) AND "failedLoginCount" < ${MAX_FAILED}
       RETURNING "failedLoginCount"`;
     if (!attempt) {
+      await argon2.verify(await this.dummyHash, dto.password);
       await this.prisma.platformAuditLog.create({ data: { adminId: admin.id, action: 'platform.login_locked' } });
       throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
     }

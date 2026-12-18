@@ -135,6 +135,8 @@ export class AuthService {
       WHERE id = ${user.id}::uuid AND ("lockedUntil" IS NULL OR "lockedUntil" <= now()) AND "failedLoginCount" < ${MAX_FAILED_LOGINS}
       RETURNING "failedLoginCount"`;
     if (!attempt) {
+      // Même durée qu'une vérification réelle : un compte verrouillé ne se distingue pas au chronomètre.
+      await argon2.verify(await this.dummyHash, dto.password);
       await this.audit.recordSafely({ action: 'security.login_locked', tenantId: user.tenantId, actorId: user.id, ip: client.ip });
       throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
     }
