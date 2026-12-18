@@ -4,12 +4,13 @@ import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import type { AccountState, PlanKey } from '@prisma/client';
 import { LEGAL_VERSION } from '../../commons/constants/legal';
-import { GRACE_DAYS, PLANS, TABILO_WHATSAPP, TRIAL_DAYS, type PlanFeature } from '../../commons/constants/plans';
+import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, TRIAL_DAYS, type PlanFeature } from '../../commons/constants/plans';
 import { randomUUID } from 'node:crypto';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import type { AccessTokenPayload } from '../../commons/guards/access.guard';
 import { PrismaService } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
+import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import type { AuthUser } from '../../commons/types';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, unauthorized, unprocessable } from '../../commons/utils/errors';
@@ -46,6 +47,8 @@ export interface MeView {
     paidUntil: string;
     graceUntil: string;
     features: PlanFeature[];
+    /** Spec 051, R1 : la plus petite formule qui comprend chaque module, pour les cadenas. */
+    featurePlans: Partial<Record<PlanFeature, string>>;
     contact: string;
     termsVersion: string | null;
     legalVersion: string;
@@ -70,6 +73,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
+    private readonly catalog: PlanCatalogService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -229,6 +233,13 @@ export class AuthService {
         },
       },
     });
+    const plan = await this.catalog.get(row.tenant.plan);
+    const ordered = await this.catalog.ordered();
+    const featurePlans: Partial<Record<PlanFeature, string>> = {};
+    for (const feature of Object.keys(FEATURE_LABELS) as PlanFeature[]) {
+      const holder = ordered.find((candidate) => candidate.features.includes(feature));
+      if (holder) featurePlans[feature] = holder.name;
+    }
     return {
       id: row.id,
       email: row.email,
@@ -239,11 +250,12 @@ export class AuthService {
       // Spec 034 et 035 : formule, état et échéance, pour les cadenas et les bandeaux.
       account: {
         plan: row.tenant.plan,
-        planName: PLANS[row.tenant.plan].name,
+        planName: plan.name,
         state: row.tenant.accountState,
         paidUntil: row.tenant.paidUntil.toISOString(),
         graceUntil: new Date(row.tenant.paidUntil.getTime() + GRACE_DAYS * 86_400_000).toISOString(),
-        features: PLANS[row.tenant.plan].features,
+        features: plan.features,
+        featurePlans,
         contact: TABILO_WHATSAPP,
         // Spec 041, R2 : une nouvelle version s'affiche au propriétaire, qui l'accepte pour continuer.
         termsVersion: row.tenant.termsVersion,

@@ -1,5 +1,5 @@
 import {
-  Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Post, Query, Req, Res, UseGuards,
+  Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Inject, Injectable, Module, Param, ParseEnumPipe, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -12,14 +12,16 @@ import type { FastifyReply, FastifyRequest } from 'fastify';
 import type {} from '@fastify/cookie';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import { ERASE_DELAY_DEFAULT_DAYS, ERASE_DELAY_MAX_DAYS } from '../../commons/constants/legal';
-import { PLANS } from '../../commons/constants/plans';
 import { Public } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
+import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, notFound, unauthorized, unprocessable } from '../../commons/utils/errors';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import { addMonths, SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
+import { PlatformDashboardService } from './platform-dashboard';
+import { PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
 
 /** Spec 036, R7 : session de 8 heures, cookie HttpOnly limité aux routes de la plateforme. */
 export const PLATFORM_COOKIE = 'tabilo_pf';
@@ -133,6 +135,7 @@ export class PlatformService {
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
     private readonly subscriptions: SubscriptionService,
+    private readonly catalog: PlanCatalogService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -193,6 +196,7 @@ export class PlatformService {
     });
     const ids = tenants.map((tenant) => tenant.id);
     if (ids.length === 0) return [];
+    const plans = await this.catalog.all();
     const since = new Date(Date.now() - 30 * 86_400_000);
     const stats = await this.prisma.$queryRaw<{ tenantId: string; establishments: number; tables: number; orders: number; lastActivity: Date | null }[]>`
       SELECT t.id AS "tenantId",
@@ -206,7 +210,7 @@ export class PlatformService {
       const row = byId.get(tenant.id);
       return {
         ...tenant,
-        planName: PLANS[tenant.plan].name,
+        planName: plans[tenant.plan].name,
         paidUntil: tenant.paidUntil.toISOString(),
         createdAt: tenant.createdAt.toISOString(),
         closedAt: tenant.closedAt?.toISOString() ?? null,
@@ -230,13 +234,14 @@ export class PlatformService {
       },
     });
     if (!tenant) throw notFound('TENANT_NOT_FOUND', 'Compte introuvable.');
-    const [owners, log, [summary]] = await Promise.all([
+    const [owners, log, [summary], plans] = await Promise.all([
       this.prisma.user.findMany({
         where: { tenantId: id, memberships: { some: { role: { key: 'owner', tenantId: null } } } },
         select: { id: true, firstName: true, lastName: true, email: true, status: true },
       }),
       this.prisma.platformAuditLog.findMany({ where: { tenantId: id }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.listTenants({}).then((list) => list.filter((row) => row.id === id)),
+      this.catalog.all(),
     ]);
     const admins = new Map(
       (await this.prisma.platformAdmin.findMany({ where: { id: { in: [...new Set(log.map((entry) => entry.adminId))] } }, select: { id: true, name: true } })).map(
@@ -247,7 +252,7 @@ export class PlatformService {
       ...summary,
       establishmentsList: tenant.establishments,
       owners,
-      payments: tenant.payments.map(toReceiptView),
+      payments: tenant.payments.map((payment) => toReceiptView(payment, plans)),
       log: log.map((entry) => ({ ...entry, adminName: admins.get(entry.adminId) ?? null, createdAt: entry.createdAt.toISOString() })),
     };
   }
@@ -376,7 +381,7 @@ export class PlatformService {
       });
       return created;
     });
-    return toReceiptView(payment);
+    return toReceiptView(payment, await this.catalog.all());
   }
 
   /** Spec 037, R5 : annuler un paiement saisi par erreur ; le reçu garde son numéro, l'échéance est recalculée. */
@@ -399,7 +404,7 @@ export class PlatformService {
       await this.log(tx, adminId, current.tenantId, 'payment_cancelled', reason, { paidUntil: tenant.paidUntil }, { number: current.number, paidUntil });
       return cancelled;
     });
-    return toReceiptView(payment);
+    return toReceiptView(payment, await this.catalog.all());
   }
 
   private async change(
@@ -466,11 +471,40 @@ export class PlatformAuthController {
 @UseGuards(PlatformGuard)
 @Controller({ path: 'platform', version: '1' })
 export class PlatformController {
-  constructor(private readonly platform: PlatformService) {}
+  constructor(
+    private readonly platform: PlatformService,
+    private readonly dashboards: PlatformDashboardService,
+    private readonly plans: PlatformPlansService,
+  ) {}
 
   @Get('me')
   me(@Req() req: FastifyRequest) {
     return adminOf(req);
+  }
+
+  @Get('dashboard')
+  @ApiOperation({ summary: 'Spec 050 : revenus, santé des comptes, à traiter, usage' })
+  dashboard() {
+    return this.dashboards.dashboard();
+  }
+
+  @Get('plans')
+  @ApiOperation({ summary: 'Spec 051 : les formules, leurs comptes et leur revenu' })
+  listPlans() {
+    return this.plans.list();
+  }
+
+  @Post('plans/:key/preview')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Spec 051, R8 : effet d’une modification, sans l’enregistrer' })
+  previewPlan(@Param('key', new ParseEnumPipe(PlanKey)) key: PlanKey, @Body() dto: PlanValuesDto) {
+    return this.plans.preview(key, dto);
+  }
+
+  @Put('plans/:key')
+  @ApiOperation({ summary: 'Spec 051 : modifier une formule (motif et version obligatoires)' })
+  updatePlan(@Req() req: FastifyRequest, @Param('key', new ParseEnumPipe(PlanKey)) key: PlanKey, @Body() dto: UpdatePlanDto) {
+    return this.plans.update(adminOf(req).id, key, dto);
   }
 
   @Get('tenants')
@@ -547,7 +581,7 @@ export class PlatformController {
 @Module({
   imports: [SubscriptionModule],
   controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformGuard],
+  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService],
 })
 export class PlatformModule {}
 

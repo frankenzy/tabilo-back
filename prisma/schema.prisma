@@ -154,11 +154,26 @@ model Tenant {
   payments       SubscriptionPayment[]
 }
 
-/// Spec 034, R1 : formules d'abonnement (catalogue dans commons/constants/plans.ts).
+/// Spec 034, R1 : formules d'abonnement (catalogue dans `PlanDefinition`, spec 051).
 enum PlanKey {
   essentiel
   pro
   premium
+}
+
+/// Spec 051 : catalogue des formules, modifiable depuis la console. Limites `null` = illimité.
+model PlanDefinition {
+  key                       PlanKey  @id
+  name                      String
+  monthlyPriceMinor         Int
+  maxEstablishments         Int?
+  maxTablesPerEstablishment Int?
+  maxStaffPerEstablishment  Int?
+  features                  String[] @default([])
+  /// R11 : une modification n'est acceptée que sur la version lue.
+  version                   Int      @default(1)
+  updatedAt                 DateTime @default(now()) @db.Timestamptz(3)
+  updatedById               String?  @db.Uuid
 }
 
 /// Spec 035, R1.

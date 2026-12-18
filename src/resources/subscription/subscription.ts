@@ -1,10 +1,11 @@
 import { Controller, Get, Injectable, Module, Param, ParseUUIDPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import type { AccountState, PaymentMethod, PlanKey, Prisma } from '@prisma/client';
-import { FEATURE_LABELS, GRACE_DAYS, PLAN_ORDER, PLANS, TABILO_WHATSAPP } from '../../commons/constants/plans';
+import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanCatalog } from '../../commons/constants/plans';
 import { AllowSuspended, CurrentScope } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
+import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import type { Scope } from '../../commons/types';
 import { forbidden, notFound } from '../../commons/utils/errors';
 
@@ -51,7 +52,7 @@ export interface ReceiptView {
 
 type PaymentRow = Prisma.SubscriptionPaymentGetPayload<{ include: { tenant: { select: { name: true } } } }>;
 
-export function toReceiptView(payment: PaymentRow): ReceiptView {
+export function toReceiptView(payment: PaymentRow, plans: PlanCatalog): ReceiptView {
   return {
     id: payment.id,
     number: payment.number,
@@ -60,7 +61,7 @@ export function toReceiptView(payment: PaymentRow): ReceiptView {
     reference: payment.reference,
     months: payment.months,
     plan: payment.plan,
-    planName: PLANS[payment.plan].name,
+    planName: plans[payment.plan].name,
     periodStart: payment.periodStart.toISOString(),
     periodEnd: payment.periodEnd.toISOString(),
     createdAt: payment.createdAt.toISOString(),
@@ -75,6 +76,7 @@ export class SubscriptionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly catalog: PlanCatalogService,
   ) {}
 
   /**
@@ -123,7 +125,9 @@ export class SubscriptionService {
       this.prisma.membership.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, user: { status: 'active' } } }),
       this.prisma.subscriptionPayment.findMany({ where: { tenantId: scope.tenantId }, orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } }),
     ]);
-    const plan = PLANS[tenant.plan];
+    const plans = await this.catalog.all();
+    const ordered = await this.catalog.ordered();
+    const plan = plans[tenant.plan];
     return {
       plan: tenant.plan,
       planName: plan.name,
@@ -141,10 +145,10 @@ export class SubscriptionService {
         label,
         included: plan.features.includes(key as never),
         // La plus petite formule qui comprend le module (« Avec Pro »).
-        availableIn: PLAN_ORDER.map((k) => PLANS[k]).find((p) => p.features.includes(key as never))?.name ?? null,
+        availableIn: ordered.find((p) => p.features.includes(key as never))?.name ?? null,
       })),
-      catalog: PLAN_ORDER.map((key) => ({ ...PLANS[key], current: key === tenant.plan })),
-      payments: payments.map(toReceiptView),
+      catalog: ordered.map((definition) => ({ ...definition, current: definition.key === tenant.plan })),
+      payments: payments.map((payment) => toReceiptView(payment, plans)),
     };
   }
 
@@ -153,7 +157,7 @@ export class SubscriptionService {
     this.assertOwner(scope);
     const payment = await this.prisma.subscriptionPayment.findFirst({ where: { id, tenantId: scope.tenantId }, include: { tenant: { select: { name: true } } } });
     if (!payment) throw notFound('RECEIPT_NOT_FOUND', 'Reçu introuvable.');
-    return toReceiptView(payment);
+    return toReceiptView(payment, await this.catalog.all());
   }
 
   private assertOwner(scope: Scope): void {
