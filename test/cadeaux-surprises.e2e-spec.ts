@@ -1,3 +1,4 @@
+import { hashToken } from '../src/commons/utils/crypto';
 import { createTable, Guest, openSession, registerTenant, startApp, TestApp } from './helpers';
 
 /**
@@ -37,8 +38,18 @@ describe('Spec 046 — cadeaux surprises', () => {
     const act = (id: string, action: string) => t.http.post(`${owner.base}/requests/${id}/${action}`).set(owner.auth).send({}).expect(200);
     let cardToken: string | undefined;
 
+    /** Spec 052, R2 : une visite par carte toutes les 4 heures ; la précédente est reculée de 5 heures. */
+    const laterVisit = async () => {
+      if (!cardToken) return;
+      const card = await t.prisma.loyaltyCard.findUniqueOrThrow({ where: { tokenHash: hashToken(cardToken) } });
+      const earlier = new Date(Date.now() - 5 * 3_600_000);
+      await t.prisma.loyaltyStamp.updateMany({ where: { cardId: card.id }, data: { createdAt: earlier } });
+      await t.prisma.loyaltyGift.updateMany({ where: { cardId: card.id, requestedAt: { not: null } }, data: { requestedAt: earlier } });
+      await t.prisma.loyaltyRedemption.updateMany({ where: { cardId: card.id }, data: { createdAt: earlier } });
+    };
     /** Une visite : nouvelle session, carte présentée, commande de Garba servie et réglée (la session se termine). */
     const visit = async (): Promise<Guest> => {
+      await laterVisit();
       const guest = await openSession(t, table.code);
       const card = (await t.http.post('/api/v1/guest/loyalty/attach').set(guest.headers).send(cardToken ? { token: cardToken } : {}).expect(200)).body;
       cardToken ??= card.token;
@@ -50,6 +61,7 @@ describe('Spec 046 — cadeaux surprises', () => {
     };
     /** Une session ouverte, carte présentée, sans commande. */
     const sit = async (): Promise<Guest> => {
+      await laterVisit();
       const guest = await openSession(t, table.code);
       const attached = (await t.http.post('/api/v1/guest/loyalty/attach').set(guest.headers).send(cardToken ? { token: cardToken } : {}).expect(200)).body;
       cardToken ??= attached.token;

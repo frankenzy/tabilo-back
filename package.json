@@ -25,7 +25,8 @@
     "seed:demo-photos": "ts-node prisma/seed-demo-photos.ts",
     "seed:demo-menu": "ts-node prisma/seed-demo-menu.ts",
     "seed:test": "ts-node prisma/seed-test.ts",
-    "platform:create-admin": "ts-node prisma/create-platform-admin.ts"
+    "platform:create-admin": "ts-node prisma/create-platform-admin.ts",
+    "platform:disable-admin": "ts-node prisma/disable-platform-admin.ts"
   },
   "jest": {
     "moduleFileExtensions": [

@@ -11,6 +11,7 @@ import { decodeImage } from '../menu/menu.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { ServiceRequestsService, staffActor } from '../service-requests/service-requests.service';
 import { giftState, type GiftState, stockMonth } from './loyalty-draw';
+import { lockCard, visitStart } from './loyalty-stamp';
 
 export const MAX_PRIZES = 20;
 
@@ -231,14 +232,20 @@ export class SurpriseService {
     if (state === 'wrapped') throw unprocessable('GIFT_WRAPPED', 'Déballez d’abord votre cadeau.');
     if (state === 'expired') throw unprocessable('GIFT_EXPIRED', 'Ce cadeau a expiré.');
     if (state !== 'won') throw conflict('GIFT_ALREADY_USED', 'Ce cadeau est déjà utilisé.');
-    const sameVisit = await this.prisma.loyaltyGift.count({ where: { useSessionId: guest.id } });
-    if (sameVisit > 0) throw conflict('GIFT_ONE_PER_VISIT', 'Un cadeau par visite : gardez celui-ci pour la prochaine fois.');
     try {
-      const updated = await this.prisma.loyaltyGift.updateMany({
-        where: { id: gift.id, requestedAt: null, usedAt: null, expiresAt: { gt: now } },
-        data: { requestedAt: now, useSessionId: guest.id, tableId: guest.tableId },
+      await this.prisma.$transaction(async (tx) => {
+        await lockCard(tx, cardId);
+        // Spec 046, R10 et spec 052, R2 : un cadeau par session et par carte toutes les 4 heures.
+        const sameVisit = await tx.loyaltyGift.count({
+          where: { OR: [{ useSessionId: guest.id }, { cardId, requestedAt: { gt: visitStart(now) } }] },
+        });
+        if (sameVisit > 0) throw conflict('GIFT_ONE_PER_VISIT', 'Un cadeau par visite : gardez celui-ci pour la prochaine fois.');
+        const updated = await tx.loyaltyGift.updateMany({
+          where: { id: gift.id, requestedAt: null, usedAt: null, expiresAt: { gt: now } },
+          data: { requestedAt: now, useSessionId: guest.id, tableId: guest.tableId },
+        });
+        if (updated.count !== 1) throw conflict('GIFT_ALREADY_USED', 'Ce cadeau est déjà utilisé.');
       });
-      if (updated.count !== 1) throw conflict('GIFT_ALREADY_USED', 'Ce cadeau est déjà utilisé.');
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw conflict('GIFT_ONE_PER_VISIT', 'Un cadeau par visite : gardez celui-ci pour la prochaine fois.');

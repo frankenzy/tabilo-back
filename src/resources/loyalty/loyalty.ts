@@ -16,6 +16,7 @@ import { ServiceRequestsService, staffActor } from '../service-requests/service-
 import { MenuImageDto } from '../menu/menu.controller';
 import { drawThreshold } from './loyalty-draw';
 import { CreatePrizeDto, SurpriseService, UpdatePrizeDto, type SurpriseCardView } from './loyalty-surprise';
+import { lockCard, visitStart } from './loyalty-stamp';
 
 /** Spec 043, R1 et spec 046, R1 : la carte de fidélité de l'établissement, en mode Classique ou Surprise. */
 export class LoyaltyProgramDto {
@@ -179,6 +180,9 @@ export class LoyaltyService {
     let card = token ? await this.prisma.loyaltyCard.findUnique({ where: { tokenHash: hashToken(token) } }) : null;
     let fresh: string | undefined;
     if (!card || card.establishmentId !== guest.establishmentId) {
+      // Spec 052, R3 : une session garde sa carte ; un jeton absent ou inconnu n'en crée pas une seconde.
+      const session = await this.prisma.tableSession.findUniqueOrThrow({ where: { id: guest.id }, select: { loyaltyCardId: true } });
+      if (session.loyaltyCardId) return this.view(guest, session.loyaltyCardId, program);
       fresh = randomToken(32);
       card = await this.prisma.loyaltyCard.create({ data: { tenantId: guest.tenantId, establishmentId: guest.establishmentId, tokenHash: hashToken(fresh) } });
     }
@@ -204,11 +208,17 @@ export class LoyaltyService {
     if (!session.loyaltyCardId) throw unprocessable('NO_CARD', 'Aucune carte sur ce téléphone.');
     const card = await this.prisma.loyaltyCard.findUniqueOrThrow({ where: { id: session.loyaltyCardId } });
     if (card.stamps < program.stampsRequired) throw unprocessable('CARD_NOT_FULL', 'La carte n’est pas encore pleine.');
-    const created = await this.prisma.loyaltyRedemption.createMany({
-      data: [{ tenantId: guest.tenantId, establishmentId: guest.establishmentId, cardId: card.id, sessionId: guest.id, tableId: guest.tableId, rewardItemId }],
-      skipDuplicates: true,
+    const created = await this.prisma.$transaction(async (tx) => {
+      await lockCard(tx, card.id);
+      const sameVisit = await tx.loyaltyRedemption.count({ where: { cardId: card.id, createdAt: { gt: visitStart() } } });
+      if (sameVisit > 0) return 0;
+      const inserted = await tx.loyaltyRedemption.createMany({
+        data: [{ tenantId: guest.tenantId, establishmentId: guest.establishmentId, cardId: card.id, sessionId: guest.id, tableId: guest.tableId, rewardItemId }],
+        skipDuplicates: true,
+      });
+      return inserted.count;
     });
-    if (created.count === 0) throw conflict('ALREADY_REDEEMED', 'Une récompense est déjà demandée pendant cette visite.');
+    if (created === 0) throw conflict('ALREADY_REDEEMED', 'Une récompense est déjà demandée pendant cette visite.');
     await this.audit.record({ action: 'loyalty.reward_requested', tenantId: guest.tenantId, establishmentId: guest.establishmentId, metadata: { cardId: card.id } });
     return this.view(guest, card.id, program);
   }
