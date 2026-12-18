@@ -67,6 +67,41 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
       expect(locked.body.code).toBe('ACCOUNT_LOCKED');
     });
 
+    it('un employé au mot de passe initial lit mais ne peut rien modifier avant de le changer', async () => {
+      const roles = await t.http.get(`${a.base}/roles`).set(a.auth).expect(200);
+      const waiterRole = (roles.body as { id: string; key: string }[]).find((r) => r.key === 'waiter');
+      const email = `initial-${Date.now()}@example.test`;
+      await t.http.post(`${a.base}/staff`).set(a.auth).send({ email, firstName: 'Awa', lastName: 'Test', roleId: waiterRole?.id, password: 'mot-de-passe-initial' }).expect(201);
+      const login = await t.http.post('/api/v1/auth/login').send({ email, password: 'mot-de-passe-initial' }).expect(200);
+      const auth = { authorization: `Bearer ${login.body.accessToken}` };
+
+      await t.http.get('/api/v1/auth/me').set(auth).expect(200);
+      const blocked = await t.http.post(`${a.base}/areas`).set(auth).send({ name: 'Terrasse' }).expect(403);
+      expect(blocked.body.code).toBe('PASSWORD_CHANGE_REQUIRED');
+
+      const changed = await t.http.post('/api/v1/auth/change-password').set(auth).send({ currentPassword: 'mot-de-passe-initial', newPassword: 'mon-mot-de-passe-a-moi' }).expect(200);
+      const fresh = { authorization: `Bearer ${changed.body.accessToken}` };
+      expect((await t.http.post(`${a.base}/areas`).set(fresh).send({ name: 'Terrasse' })).body.code).not.toBe('PASSWORD_CHANGE_REQUIRED');
+    });
+
+    it('le plafond de demandes en cours par table tient face à des commandes simultanées de plusieurs téléphones', async () => {
+      const owner = await registerTenant(t, 'Plafond table');
+      const { code } = await createTable(t, owner);
+      await t.prisma.establishment.update({ where: { id: owner.establishmentId }, data: { maxActiveRequestsPerTable: 2 } });
+      const category = await t.http.post(`${owner.base}/menu/categories`).set(owner.auth).send({ name: 'Boissons' }).expect(201);
+      const item = await t.http.post(`${owner.base}/menu/items`).set(owner.auth).send({ categoryId: category.body.id, name: 'Bissap', priceMinor: 500 }).expect(201);
+      const guests = await Promise.all(Array.from({ length: 6 }, () => openSession(t, code)));
+      const orders = await Promise.all(
+        guests.map((guest) => t.http.post('/api/v1/guest/orders').set(guest.headers).send({ items: [{ menuItemId: item.body.id, quantity: 1 }] })),
+      );
+      expect(orders.map((res) => res.status).sort()).toEqual([200, 200, 429, 429, 429, 429]);
+    });
+
+    it('refuse un texte contenant le caractère NUL, sans erreur interne', async () => {
+      const res = await t.http.post(`${a.base}/areas`).set(a.auth).send({ name: 'Ter\u0000rasse' }).expect(400);
+      expect(res.body.code).toBe('VALIDATION_FAILED');
+    });
+
     it("lit l'adresse IP ajoutée par le proxy, pas celle annoncée par le client", async () => {
       const victim = await registerTenant(t, 'Proxy');
       await t.http

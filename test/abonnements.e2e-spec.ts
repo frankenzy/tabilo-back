@@ -88,11 +88,17 @@ describe('Specs 034 à 037 — abonnements', () => {
 
   it('CA-036-02 — la console verrouille après 5 mots de passe vérifiés, même en rafale', async () => {
     const email = `${unique('rafale-admin')}@tabilo.test`;
-    await createPlatformAdmin(t.prisma, email, 'Rafale', 'mot-de-passe-plateforme-1');
+    const adminId = await createPlatformAdmin(t.prisma, email, 'Rafale', 'mot-de-passe-plateforme-1');
     const responses = await Promise.all(Array.from({ length: 20 }, () => t.http.post('/api/v1/platform/auth/login').send({ email, password: 'mauvais-mot-de-passe-xx' })));
     expect(responses.filter((res) => res.body.code === 'INVALID_CREDENTIALS')).toHaveLength(5);
     const locked = await t.http.post('/api/v1/platform/auth/login').send({ email, password: 'mot-de-passe-plateforme-1' }).expect(401);
     expect(locked.body.code).toBe('ACCOUNT_LOCKED');
+    const journal = await t.prisma.platformAuditLog.groupBy({ by: ['action'], where: { adminId }, _count: true });
+    expect(Object.fromEntries(journal.map((row) => [row.action, row._count]))).toEqual({
+      'platform.login_failed': 4,
+      'platform.account_locked': 1,
+      'platform.login_locked': 16,
+    });
   });
 
   it('CA-034-04 et CA-034-05 — modules fermés en Essentiel, le client n’est pas bloqué', async () => {

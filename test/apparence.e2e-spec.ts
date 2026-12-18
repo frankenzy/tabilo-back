@@ -14,7 +14,8 @@ describe('Spec 031 — apparence de l’établissement', () => {
 
   const jpeg = (size = 2_000) => {
     const bytes = Buffer.alloc(size, 0);
-    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    // En-tête JPEG avec dimensions (16 × 16 px), puis du remplissage.
+    bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10]);
     return bytes.toString('base64');
   };
   const guestContext = async (code: string) => {

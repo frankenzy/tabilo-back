@@ -4,7 +4,7 @@ import { Throttle } from '@nestjs/throttler';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
-import { CurrentUser, Public } from '../../commons/decorators';
+import { AllowPendingPassword, CurrentUser, Public } from '../../commons/decorators';
 import type { AuthUser } from '../../commons/types';
 import { AuthService, ClientContext, IssuedTokens } from './auth.service';
 import { ChangePasswordDto, LoginDto, RegisterDto, ResetPasswordDto } from './dto';
@@ -80,6 +80,7 @@ export class AuthController {
   }
 
   @ApiBearerAuth()
+  @AllowPendingPassword()
   @Throttle(rateLimit(10, 60_000))
   @Post('change-password')
   @HttpCode(200)

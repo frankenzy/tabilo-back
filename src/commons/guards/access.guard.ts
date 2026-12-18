@@ -3,7 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { JwtService } from '@nestjs/jwt';
 import { isUUID } from 'class-validator';
 import { effectivePermissions, PermissionKey } from '../constants/permissions';
-import { ALLOW_SUSPENDED, IS_PUBLIC, REQUIRED_PERMISSIONS } from '../decorators';
+import { ALLOW_PENDING_PASSWORD, ALLOW_SUSPENDED, IS_PUBLIC, REQUIRED_PERMISSIONS } from '../decorators';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../services/audit.service';
 import type { AppRequest } from '../types';
@@ -47,6 +47,7 @@ export class AccessGuard implements CanActivate {
         id: true,
         tenantId: true,
         status: true,
+        mustChangePassword: true,
         tenant: { select: { status: true, accountState: true } },
       },
     });
@@ -54,6 +55,10 @@ export class AccessGuard implements CanActivate {
       throw unauthorized('SESSION_INVALID', 'Session invalide. Reconnectez-vous.');
     }
     request.user = { id: user.id, tenantId: user.tenantId };
+    // Le gérant connaît le mot de passe initial : tant qu'il n'est pas changé, le compte lit mais n'agit pas.
+    if (user.mustChangePassword && request.method !== 'GET' && !this.reflector.getAllAndOverride<boolean>(ALLOW_PENDING_PASSWORD, targets)) {
+      throw forbidden('PASSWORD_CHANGE_REQUIRED', 'Choisissez votre mot de passe avant de continuer.');
+    }
     // Spec 035, R6 : compte suspendu — seules la page « Abonnement » et les routes hors établissement restent ouvertes.
     const suspended = user.tenant.accountState === 'suspended';
 

@@ -19,6 +19,7 @@ import { PlanCatalogService } from '../../commons/services/plan-catalog.service'
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, notFound, unauthorized, unprocessable } from '../../commons/utils/errors';
 import { rateLimit } from '../../commons/utils/rate-limit';
+import { hashPassword } from '../auth/auth.service';
 import { addMonths, SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
 import { PlatformDashboardService } from './platform-dashboard';
 import { PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
@@ -129,7 +130,8 @@ function adminOf(request: FastifyRequest): { id: string; name: string; email: st
 
 @Injectable()
 export class PlatformService {
-  private readonly dummyHash = argon2.hash(randomToken(), { type: argon2.argon2id });
+  // Mêmes paramètres que les vrais comptes : le temps de réponse ne révèle pas si l'adresse existe.
+  private readonly dummyHash = hashPassword(randomToken());
 
   constructor(
     private readonly prisma: PrismaService,
@@ -152,14 +154,19 @@ export class PlatformService {
       UPDATE "PlatformAdmin" SET "failedLoginCount" = "failedLoginCount" + 1
       WHERE id = ${admin.id}::uuid AND ("lockedUntil" IS NULL OR "lockedUntil" <= now()) AND "failedLoginCount" < ${MAX_FAILED}
       RETURNING "failedLoginCount"`;
-    if (!attempt) throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
+    if (!attempt) {
+      await this.prisma.platformAuditLog.create({ data: { adminId: admin.id, action: 'platform.login_locked' } });
+      throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
+    }
     if (!(await argon2.verify(admin.passwordHash, dto.password))) {
-      if (attempt.failedLoginCount >= MAX_FAILED) {
+      const lock = attempt.failedLoginCount >= MAX_FAILED;
+      if (lock) {
         await this.prisma.platformAdmin.update({
           where: { id: admin.id },
           data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
         });
       }
+      await this.prisma.platformAuditLog.create({ data: { adminId: admin.id, action: lock ? 'platform.account_locked' : 'platform.login_failed' } });
       throw invalid();
     }
     const token = randomToken(48);

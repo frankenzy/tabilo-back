@@ -228,10 +228,10 @@ export class PlatformDashboardService {
     return { ordersByDay, activeAccounts7d: active.count, topAccounts: top };
   }
 
-  /** R8 : les connexions des administrateurs ne sont pas des actions. */
+  /** R8 : les connexions des administrateurs, réussies ou non, ne sont pas des actions. */
   private async recentActivity() {
     const entries = await this.prisma.platformAuditLog.findMany({
-      where: { action: { not: 'platform.login' } },
+      where: { NOT: { action: { startsWith: 'platform.login' } }, action: { not: 'platform.account_locked' } },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });

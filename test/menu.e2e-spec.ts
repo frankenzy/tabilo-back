@@ -20,7 +20,8 @@ describe('Spec 001 — carte et commandes', () => {
   const menu = (who: Account) => `${who.base}/menu`;
   const jpeg = (size = 2_000) => {
     const bytes = Buffer.alloc(size, 0);
-    bytes.set([0xff, 0xd8, 0xff, 0xe0]);
+    // En-tête JPEG avec dimensions (16 × 16 px), puis du remplissage.
+    bytes.set([0xff, 0xd8, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10]);
     return bytes.toString('base64');
   };
 
@@ -155,6 +156,13 @@ describe('Spec 001 — carte et commandes', () => {
       const fake = await t.http.put(url).set(owner.auth).send({ mime: 'image/jpeg', data: pdf }).expect(422);
       expect(fake.body.code).toBe('IMAGE_INVALID');
       await t.http.put(url).set(owner.auth).send({ mime: 'image/gif', data: jpeg() }).expect(400);
+      const bomb = Buffer.alloc(33);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).copy(bomb);
+      bomb.write('IHDR', 12, 'ascii');
+      bomb.writeUInt32BE(40_000, 16);
+      bomb.writeUInt32BE(40_000, 20);
+      const huge = await t.http.put(url).set(owner.auth).send({ mime: 'image/png', data: bomb.toString('base64') }).expect(422);
+      expect(huge.body.code).toBe('IMAGE_TOO_LARGE');
     });
 
     it('CA-001-09 — un serveur lit la carte mais ne peut rien y modifier', async () => {

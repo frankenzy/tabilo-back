@@ -79,6 +79,8 @@ export async function addStaff(t: TestApp, owner: Account, roleKey: 'manager' | 
     .set(owner.auth)
     .send({ email, firstName, lastName: 'Test', roleId: role?.id, password: PASSWORD })
     .expect(201);
+  // Comme si l'employé avait déjà choisi son mot de passe : l'API bloque les écritures avant ce changement.
+  await t.prisma.user.update({ where: { email }, data: { mustChangePassword: false } });
   const login = await t.http.post('/api/v1/auth/login').send({ email, password: PASSWORD }).expect(200);
   return toAccount(t, login.body.accessToken, email);
 }
