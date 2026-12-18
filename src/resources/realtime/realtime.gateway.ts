@@ -5,7 +5,7 @@ import { OnGatewayInit, WebSocketGateway, WebSocketServer } from '@nestjs/websoc
 import { isUUID } from 'class-validator';
 import type { Server, Socket } from 'socket.io';
 import { loadEnv } from '../../commons/config/env';
-import type { AccessTokenPayload } from '../../commons/guards/access.guard';
+import { type AccessTokenPayload, issuedBeforeRevocation } from '../../commons/guards/access.guard';
 import { GuestSessionResolver } from '../../commons/guards/guest-session.guard';
 import { PrismaService } from '../../commons/prisma/prisma.service';
 import { DomainEvent, OutboxService } from '../outbox/outbox.service';
@@ -77,15 +77,17 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
         establishmentId: auth.establishmentId,
         tenantId: payload.tid,
         user: { status: 'active' },
+        // Spec 035, R6 et spec 041, R4 : compte suspendu ou fermé, établissement archivé — comme en HTTP.
+        establishment: { archivedAt: null, tenant: { status: 'active', accountState: { not: 'suspended' } } },
         role: { permissions: { has: 'requests.read' } },
         NOT: { revokedPermissions: { has: 'requests.read' } },
       },
-      select: { id: true },
+      select: { user: { select: { tokensRevokedAt: true } } },
     });
-    if (!membership) throw new Error('membership');
+    if (!membership || issuedBeforeRevocation(payload, membership.user.tokensRevokedAt)) throw new Error('membership');
     await socket.join(staffRoom(auth.establishmentId));
     // Le jeton d'accès expire : la connexion aussi. Le client se reconnecte avec un jeton frais.
-    const exp = (payload as AccessTokenPayload & { exp?: number }).exp;
+    const exp = payload.exp;
     if (exp) {
       const timer = setTimeout(() => socket.disconnect(true), Math.max(exp * 1000 - Date.now(), 0));
       socket.on('disconnect', () => clearTimeout(timer));

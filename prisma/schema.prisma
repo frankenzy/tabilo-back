@@ -347,6 +347,8 @@ model User {
   failedLoginCount   Int        @default(0)
   lockedUntil        DateTime?  @db.Timestamptz(3)
   lastLoginAt        DateTime?  @db.Timestamptz(3)
+  /// Jetons d'accès émis avant cette heure refusés (changement ou réinitialisation du mot de passe).
+  tokensRevokedAt    DateTime?  @db.Timestamptz(3)
   createdAt          DateTime   @default(now()) @db.Timestamptz(3)
   updatedAt          DateTime   @updatedAt @db.Timestamptz(3)
 

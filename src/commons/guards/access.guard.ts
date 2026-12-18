@@ -12,6 +12,13 @@ import { forbidden, notFound, unauthorized } from '../utils/errors';
 export interface AccessTokenPayload {
   sub: string;
   tid: string;
+  iat?: number;
+  exp?: number;
+}
+
+/** `iat` est en secondes : un jeton émis dans la seconde de la révocation reste valable, sans conséquence. */
+export function issuedBeforeRevocation(payload: AccessTokenPayload, tokensRevokedAt: Date | null): boolean {
+  return tokensRevokedAt !== null && (payload.iat ?? 0) < Math.floor(tokensRevokedAt.getTime() / 1000);
 }
 
 /**
@@ -48,10 +55,17 @@ export class AccessGuard implements CanActivate {
         tenantId: true,
         status: true,
         mustChangePassword: true,
+        tokensRevokedAt: true,
         tenant: { select: { status: true, accountState: true } },
       },
     });
-    if (!user || user.status !== 'active' || user.tenant.status !== 'active' || user.tenantId !== payload.tid) {
+    if (
+      !user ||
+      user.status !== 'active' ||
+      user.tenant.status !== 'active' ||
+      user.tenantId !== payload.tid ||
+      issuedBeforeRevocation(payload, user.tokensRevokedAt)
+    ) {
       throw unauthorized('SESSION_INVALID', 'Session invalide. Reconnectez-vous.');
     }
     request.user = { id: user.id, tenantId: user.tenantId };

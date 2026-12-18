@@ -97,9 +97,34 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
       expect(orders.map((res) => res.status).sort()).toEqual([200, 200, 429, 429, 429, 429]);
     });
 
+    it('après un changement de mot de passe, les anciens jetons d’accès sont refusés', async () => {
+      const owner = await registerTenant(t, 'Jeton révoqué');
+      await new Promise((resolve) => setTimeout(resolve, 1_100));
+      const changed = await t.http.post('/api/v1/auth/change-password').set(owner.auth).send({ currentPassword: PASSWORD, newPassword: 'un-autre-mot-de-passe' }).expect(200);
+      expect((await t.http.get('/api/v1/auth/me').set(owner.auth).expect(401)).body.code).toBe('SESSION_INVALID');
+      await t.http.get('/api/v1/auth/me').set({ authorization: `Bearer ${changed.body.accessToken}` }).expect(200);
+    });
+
+    it('un gérant ne modifie pas un propriétaire, même là où celui-ci n’est pas propriétaire', async () => {
+      const owner = await registerTenant(t, 'Propriétaire ailleurs');
+      const manager = await addStaff(t, owner, 'manager', 'Gérant');
+      const second = await t.http.post('/api/v1/establishments').set(owner.auth).send({ name: 'Deuxième salle' }).expect(201);
+      expect(second.body.id).toBeDefined();
+      const managerRole = await t.prisma.role.findFirstOrThrow({ where: { key: 'manager', tenantId: null } });
+      await t.prisma.membership.updateMany({ where: { userId: owner.userId, establishmentId: owner.establishmentId }, data: { roleId: managerRole.id } });
+      const res = await t.http.patch(`${manager.base}/staff/${owner.userId}`).set(manager.auth).send({ password: 'je-prends-le-compte' }).expect(403);
+      expect(res.body.code).toBe('OWNER_PROTECTED');
+    });
+
+    it('les réponses de l’API ne sont pas mises en cache', async () => {
+      const res = await t.http.get('/api/v1/auth/me').set(a.auth).expect(200);
+      expect(res.headers['cache-control']).toBe('no-store');
+    });
+
     it('refuse un texte contenant le caractère NUL, sans erreur interne', async () => {
       const res = await t.http.post(`${a.base}/areas`).set(a.auth).send({ name: 'Ter\u0000rasse' }).expect(400);
       expect(res.body.code).toBe('VALIDATION_FAILED');
+      await t.http.post(`${a.base}/areas`).set(a.auth).send({ name: 'Terrasse \u202Eessarret' }).expect(400);
     });
 
     it("lit l'adresse IP ajoutée par le proxy, pas celle annoncée par le client", async () => {
@@ -283,6 +308,20 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
       await expect(connect({})).rejects.toThrow('UNAUTHORIZED');
       await expect(connect({ token: 'faux', establishmentId: a.establishmentId })).rejects.toThrow('UNAUTHORIZED');
       await expect(connect({ sessionToken: 'x'.repeat(43) })).rejects.toThrow('UNAUTHORIZED');
+    });
+
+    it('refuse un compte suspendu, un établissement archivé et un jeton antérieur au changement de mot de passe', async () => {
+      const suspended = await registerTenant(t, 'Suspendu temps réel');
+      await t.prisma.tenant.updateMany({ where: { users: { some: { email: suspended.email } } }, data: { accountState: 'suspended' } });
+      await expect(connect({ token: suspended.token, establishmentId: suspended.establishmentId })).rejects.toThrow('UNAUTHORIZED');
+
+      const archived = await registerTenant(t, 'Archivé temps réel');
+      await t.prisma.establishment.update({ where: { id: archived.establishmentId }, data: { archivedAt: new Date() } });
+      await expect(connect({ token: archived.token, establishmentId: archived.establishmentId })).rejects.toThrow('UNAUTHORIZED');
+
+      const changed = await registerTenant(t, 'Mot de passe changé temps réel');
+      await t.prisma.user.update({ where: { email: changed.email }, data: { tokensRevokedAt: new Date(Date.now() + 2_000) } });
+      await expect(connect({ token: changed.token, establishmentId: changed.establishmentId })).rejects.toThrow('UNAUTHORIZED');
     });
 
     it("refuse l'abonnement à l'établissement d'un autre tenant", async () => {
