@@ -66,6 +66,35 @@ describe('Specs 034 à 037 — abonnements', () => {
     expect(second.body.code).toBe('PLAN_LIMIT_REACHED');
   });
 
+  it('CA-034-03 — des créations simultanées ne dépassent pas la limite', async () => {
+    const owner = await registerTenant(t, 'Limite rafale');
+    await setPlan(owner, 'essentiel');
+    for (let i = 0; i < 3; i += 1) await addStaff(t, owner, 'waiter', `Serveur${i}`);
+    const role = (await t.http.get(`${owner.base}/roles`).set(owner.auth).expect(200)).body.find((r: { key: string }) => r.key === 'waiter').id as string;
+    const staff = await Promise.all(
+      Array.from({ length: 6 }, (_, i) =>
+        t.http.post(`${owner.base}/staff`).set(owner.auth).send({ email: `${unique(`rafale${i}`)}@tabilo.test`, firstName: 'Rafale', lastName: 'Rafale', roleId: role, password: 'Motdepasse-solide-1' }),
+      ),
+    );
+    expect(staff.map((res) => res.status).sort()).toEqual([201, 403, 403, 403, 403, 403]);
+    const tenantId = (await tenantOf(owner)).id;
+    expect(await t.prisma.membership.count({ where: { tenantId, establishmentId: owner.establishmentId } })).toBe(5);
+
+    await setPlan(owner, 'pro');
+    await t.http.post('/api/v1/establishments').set(owner.auth).send({ name: 'Deuxième maquis' }).expect(201);
+    const opened = await Promise.all(Array.from({ length: 4 }, (_, i) => t.http.post('/api/v1/establishments').set(owner.auth).send({ name: `Maquis rafale ${i}` })));
+    expect(opened.map((res) => res.status).sort()).toEqual([201, 403, 403, 403]);
+  });
+
+  it('CA-036-02 — la console verrouille après 5 mots de passe vérifiés, même en rafale', async () => {
+    const email = `${unique('rafale-admin')}@tabilo.test`;
+    await createPlatformAdmin(t.prisma, email, 'Rafale', 'mot-de-passe-plateforme-1');
+    const responses = await Promise.all(Array.from({ length: 20 }, () => t.http.post('/api/v1/platform/auth/login').send({ email, password: 'mauvais-mot-de-passe-xx' })));
+    expect(responses.filter((res) => res.body.code === 'INVALID_CREDENTIALS')).toHaveLength(5);
+    const locked = await t.http.post('/api/v1/platform/auth/login').send({ email, password: 'mot-de-passe-plateforme-1' }).expect(401);
+    expect(locked.body.code).toBe('ACCOUNT_LOCKED');
+  });
+
   it('CA-034-04 et CA-034-05 — modules fermés en Essentiel, le client n’est pas bloqué', async () => {
     const owner = await registerTenant(t, 'Modules');
     const menu = `${owner.base}/menu`;

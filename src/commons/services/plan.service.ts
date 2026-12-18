@@ -37,22 +37,24 @@ export class PlanService {
 
   /**
    * R3 : `PLAN_LIMIT_REACHED` si créer un élément de plus dépasserait la limite. Les éléments archivés ne comptent pas.
-   * `establishmentId` est requis pour les limites par établissement.
+   * `establishmentId` est requis pour les limites par établissement. À appeler dans la transaction qui crée l'élément :
+   * la ligne du compte y est verrouillée, pour que deux créations simultanées ne comptent pas la même valeur.
    */
-  async assertLimit(tenantId: string, limit: Limit, establishmentId?: string, db: Tx | PrismaService = this.prisma): Promise<void> {
-    const plan = await this.planOf(db, tenantId);
+  async assertLimit(tx: Tx, tenantId: string, limit: Limit, establishmentId?: string): Promise<void> {
+    await tx.$queryRaw`SELECT 1 FROM "Tenant" WHERE id = ${tenantId}::uuid FOR UPDATE`;
+    const plan = await this.planOf(tx, tenantId);
     const max = plan.limits[limit];
     if (max === null) return;
     let count: number;
     let label: string;
     if (limit === 'establishments') {
-      count = await db.establishment.count({ where: { tenantId, archivedAt: null } });
+      count = await tx.establishment.count({ where: { tenantId, archivedAt: null } });
       label = `${max} établissement${max > 1 ? 's' : ''}`;
     } else if (limit === 'tablesPerEstablishment') {
-      count = await db.diningTable.count({ where: { tenantId, establishmentId, archivedAt: null } });
+      count = await tx.diningTable.count({ where: { tenantId, establishmentId, archivedAt: null } });
       label = `${max} tables`;
     } else {
-      count = await db.membership.count({ where: { tenantId, establishmentId, user: { status: 'active' } } });
+      count = await tx.membership.count({ where: { tenantId, establishmentId, user: { status: 'active' } } });
       label = `${max} membres d’équipe`;
     }
     if (count < max) return;

@@ -64,13 +64,13 @@ export class StaffService {
    * Le membre doit le changer à sa première connexion (mustChangePassword).
    */
   async create(scope: Scope, dto: CreateStaffInput): Promise<StaffView> {
-    // Spec 034, R3 : équipe de l'établissement dans la limite de la formule.
-    await this.plans.assertLimit(scope.tenantId, 'staffPerEstablishment', scope.establishmentId);
     const role = await this.assignableRole(scope, dto.roleId);
     const taken = await this.prisma.user.findUnique({ where: { email: dto.email }, select: { id: true } });
     if (taken) throw conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse e-mail.');
     const passwordHash = await hashPassword(dto.password);
     const membership = await this.prisma.$transaction(async (tx) => {
+      // Spec 034, R3 : équipe de l'établissement dans la limite de la formule.
+      await this.plans.assertLimit(tx, scope.tenantId, 'staffPerEstablishment', scope.establishmentId);
       const user = await tx.user.create({
         data: {
           tenantId: scope.tenantId,

@@ -353,10 +353,10 @@ export class FloorService {
 
   async createTable(scope: Scope, dto: { areaId: string; label: string; seats?: number }) {
     await this.findArea(scope, dto.areaId);
-    // Spec 034, R3 : tables de l'établissement dans la limite de la formule.
-    await this.plans.assertLimit(scope.tenantId, 'tablesPerEstablishment', scope.establishmentId);
     await this.assertLabelFree(scope, dto.label);
     return this.prisma.$transaction(async (tx) => {
+      // Spec 034, R3 : tables de l'établissement dans la limite de la formule.
+      await this.plans.assertLimit(tx, scope.tenantId, 'tablesPerEstablishment', scope.establishmentId);
       const table = await tx.diningTable.create({
         data: { ...this.where(scope), areaId: dto.areaId, label: dto.label, seats: dto.seats ?? 2 },
         select: { id: true, label: true, seats: true, areaId: true },
