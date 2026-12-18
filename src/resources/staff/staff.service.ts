@@ -93,7 +93,9 @@ export class StaffService {
 
   async update(scope: Scope, userId: string, dto: UpdateStaffInput): Promise<StaffView> {
     const membership = await this.find(scope, userId);
-    if (membership.role.key === 'owner' && scope.roleKey !== 'owner') {
+    // Nom, statut et mot de passe valent pour tous les établissements : un propriétaire l'est peut-être ailleurs.
+    const ownsSomewhere = await this.prisma.membership.count({ where: { userId, tenantId: scope.tenantId, role: { key: 'owner', tenantId: null } } });
+    if (ownsSomewhere > 0 && scope.roleKey !== 'owner') {
       throw forbidden('OWNER_PROTECTED', 'Seul un propriétaire peut modifier ce compte.');
     }
     const isSelf = userId === scope.userId;
@@ -117,6 +119,7 @@ export class StaffService {
           mustChangePassword: passwordHash ? true : undefined,
           failedLoginCount: passwordHash ? 0 : undefined,
           lockedUntil: passwordHash ? null : undefined,
+          tokensRevokedAt: passwordHash ? new Date() : undefined,
         },
       });
       // Spec 010, R5 : un nouveau rôle repart complet, sans les retraits de l'ancien.

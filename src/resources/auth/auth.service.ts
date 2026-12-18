@@ -281,7 +281,7 @@ export class AuthService {
       if (used.count !== 1) throw unprocessable('RESET_LINK_INVALID', 'Ce lien n’est plus valable. Demandez-en un nouveau à TABILO.');
       const updated = await tx.user.update({
         where: { id: row.userId },
-        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null },
+        data: { passwordHash, mustChangePassword: false, failedLoginCount: 0, lockedUntil: null, tokensRevokedAt: new Date() },
         select: { id: true, tenantId: true },
       });
       await tx.refreshSession.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: new Date() } });
@@ -301,7 +301,7 @@ export class AuthService {
     }
     const passwordHash = await hashPassword(dto.newPassword);
     await this.prisma.$transaction([
-      this.prisma.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false } }),
+      this.prisma.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false, tokensRevokedAt: new Date() } }),
       this.prisma.refreshSession.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
     ]);
     await this.audit.recordSafely({ action: 'auth.password_changed', tenantId: user.tenantId, actorId: user.id, ip: client.ip });

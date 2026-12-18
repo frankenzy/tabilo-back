@@ -1,3 +1,4 @@
+import { containsForbiddenCharacters } from './commons/utils/forbidden-characters';
 import { isAllowedOrigin } from './commons/utils/origins';
 import fastifyCookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
@@ -40,11 +41,15 @@ export async function createApp(): Promise<{ app: NestFastifyApplication; env: A
     allowedHeaders: ['content-type', 'authorization', 'x-table-session', 'idempotency-key'],
     maxAge: 600,
   });
-  // PostgreSQL refuse le caractère NUL dans un texte : sans ce filtre, une note qui en contient finissait en erreur 500.
-  app.getHttpAdapter().getInstance().addHook('preValidation', async (request, reply) => {
-    if (request.body !== undefined && JSON.stringify(request.body).includes('\\u0000')) {
+  const fastify = app.getHttpAdapter().getInstance();
+  fastify.addHook('preValidation', async (request, reply) => {
+    if (containsForbiddenCharacters(request.body)) {
       await reply.code(400).send({ statusCode: 400, code: 'VALIDATION_FAILED', message: 'Caractère non autorisé dans le texte.', requestId: String(request.id) });
     }
+  });
+  // Réponses propres à un compte ou à une table : ni le navigateur ni un proxy ne les gardent, sauf en-tête posé par la route.
+  fastify.addHook('onSend', async (_request, reply) => {
+    if (!reply.hasHeader('cache-control')) void reply.header('cache-control', 'no-store');
   });
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI });
