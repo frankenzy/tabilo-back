@@ -2,6 +2,17 @@ import type { Tx } from '../../commons/prisma/prisma.service';
 import { drawPrize, drawThreshold, type DrawablePrize, stockMonth } from './loyalty-draw';
 
 const DAY_MS = 86_400_000;
+/** Spec 052, R2 : une visite dure 4 heures pour une carte, quel que soit le nombre de sessions ouvertes. */
+export const VISIT_MS = 4 * 3_600_000;
+
+/** Sérialise les gestes d'une carte (tampon, récompense, cadeau) pour que la limite par visite tienne en rafale. */
+export async function lockCard(tx: Tx, cardId: string): Promise<void> {
+  await tx.$queryRaw`SELECT 1 FROM "LoyaltyCard" WHERE id = ${cardId}::uuid FOR UPDATE`;
+}
+
+export function visitStart(now = new Date()): Date {
+  return new Date(now.getTime() - VISIT_MS);
+}
 
 /**
  * Spec 043, R3 et R5 : au règlement, la visite (session) d'une carte reçoit un tampon si une commande réglée
@@ -17,6 +28,9 @@ export async function stampSession(tx: Tx, sessionId: string): Promise<boolean> 
     where: { sessionId, paidAt: { not: null }, totalMinor: { gte: Math.max(program.minOrderMinor, 1) } },
   });
   if (qualifying === 0) return false;
+  await lockCard(tx, session.loyaltyCardId);
+  const sameVisit = await tx.loyaltyStamp.count({ where: { cardId: session.loyaltyCardId, createdAt: { gt: visitStart() } } });
+  if (sameVisit > 0) return false;
   const created = await tx.loyaltyStamp.createMany({
     data: [{ tenantId: session.tenantId, establishmentId: session.establishmentId, cardId: session.loyaltyCardId, sessionId }],
     skipDuplicates: true,

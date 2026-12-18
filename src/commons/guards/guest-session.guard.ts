@@ -39,8 +39,10 @@ export class GuestSessionResolver {
       tableId: session.tableId,
       markerIndex: session.markerIndex,
     };
+    // Spec 052, R4 : une session réglée garde ses accès jusqu'à sa fin prévue, pas au-delà.
+    if (session.expiresAt <= new Date()) return null;
     if (session.status === 'settled') return allowSettled ? { ...view, settled: true } : 'settled';
-    if (session.status !== 'open' || session.expiresAt <= new Date()) return null;
+    if (session.status !== 'open') return null;
     return view;
   }
 }

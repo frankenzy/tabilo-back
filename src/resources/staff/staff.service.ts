@@ -5,6 +5,7 @@ import { PlanService } from '../../commons/services/plan.service';
 import { AuditService } from '../../commons/services/audit.service';
 import type { Scope } from '../../commons/types';
 import { conflict, forbidden, notFound, unprocessable } from '../../commons/utils/errors';
+import { assertStrongPassword } from '../../commons/utils/password-strength';
 import { hashPassword } from '../auth/auth.service';
 
 export interface StaffView {
@@ -67,6 +68,7 @@ export class StaffService {
     const role = await this.assignableRole(scope, dto.roleId);
     const taken = await this.prisma.user.findUnique({ where: { email: dto.email }, select: { id: true } });
     if (taken) throw conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse e-mail.');
+    await this.assertStrongPassword(scope, dto.password, dto.email);
     const passwordHash = await hashPassword(dto.password);
     const membership = await this.prisma.$transaction(async (tx) => {
       // Spec 034, R3 : équipe de l'établissement dans la limite de la formule.
@@ -106,6 +108,7 @@ export class StaffService {
     const losesOwnership =
       membership.role.key === 'owner' && ((role && role.key !== 'owner') || dto.status === 'disabled');
     if (losesOwnership) await this.assertAnotherOwner(scope, userId);
+    if (dto.password) await this.assertStrongPassword(scope, dto.password, membership.user.email);
     const passwordHash = dto.password ? await hashPassword(dto.password) : undefined;
 
     const updated = await this.prisma.$transaction(async (tx) => {
@@ -198,6 +201,12 @@ export class StaffService {
       throw forbidden('PRIVILEGE_ESCALATION', 'Vous ne pouvez pas attribuer un rôle plus élevé que le vôtre.');
     }
     return role;
+  }
+
+  /** Spec 052, R1 : ni l'adresse de l'employé ni le nom de l'établissement dans son mot de passe. */
+  private async assertStrongPassword(scope: Scope, password: string, email: string): Promise<void> {
+    const establishment = await this.prisma.establishment.findUniqueOrThrow({ where: { id: scope.establishmentId }, select: { name: true } });
+    assertStrongPassword(password, [email, establishment.name]);
   }
 
   private async assertAnotherOwner(scope: Scope, userId: string): Promise<void> {

@@ -234,6 +234,8 @@ model PlatformAdmin {
   failedLoginCount Int       @default(0)
   lockedUntil      DateTime? @db.Timestamptz(3)
   lastLoginAt      DateTime? @db.Timestamptz(3)
+  /// Spec 052, R6 : compte désactivé par `pnpm platform:disable-admin`.
+  disabledAt       DateTime? @db.Timestamptz(3)
   createdAt        DateTime  @default(now()) @db.Timestamptz(3)
 
   sessions PlatformSession[]
@@ -246,6 +248,8 @@ model PlatformSession {
   tokenHash String    @unique
   expiresAt DateTime  @db.Timestamptz(3)
   revokedAt DateTime? @db.Timestamptz(3)
+  /// Spec 052, R5 : dernière requête, pour fermer après 30 minutes d'inactivité.
+  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @db.Timestamptz(3)
 
   admin PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)

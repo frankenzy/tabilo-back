@@ -14,6 +14,7 @@ import { PlanCatalogService } from '../../commons/services/plan-catalog.service'
 import type { AuthUser } from '../../commons/types';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, unauthorized, unprocessable } from '../../commons/utils/errors';
+import { assertStrongPassword } from '../../commons/utils/password-strength';
 import { createEstablishmentDefaults } from '../establishments/defaults';
 import { ChangePasswordDto, LoginDto, RegisterDto } from './dto';
 
@@ -82,6 +83,7 @@ export class AuthService {
     if (existing) throw conflict('EMAIL_TAKEN', 'Un compte existe déjà avec cette adresse e-mail.');
     const ownerRole = await this.prisma.role.findFirst({ where: { tenantId: null, key: 'owner' } });
     if (!ownerRole) throw new Error('Rôle système owner absent');
+    assertStrongPassword(dto.password, [dto.email, dto.organizationName, dto.establishmentName]);
     const passwordHash = await hashPassword(dto.password);
 
     const user = await this.prisma.$transaction(async (tx) => {
@@ -277,6 +279,8 @@ export class AuthService {
     if (!row || row.usedAt || row.expiresAt <= new Date()) {
       throw unprocessable('RESET_LINK_INVALID', 'Ce lien n’est plus valable. Demandez-en un nouveau à TABILO.');
     }
+    const owner = await this.prisma.user.findUniqueOrThrow({ where: { id: row.userId }, select: { email: true, tenant: { select: { name: true } } } });
+    assertStrongPassword(dto.password, [owner.email, owner.tenant.name]);
     const passwordHash = await hashPassword(dto.password);
     const user = await this.prisma.$transaction(async (tx) => {
       const used = await tx.passwordResetToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: new Date() } });
@@ -294,13 +298,14 @@ export class AuthService {
 
   /** Changer son mot de passe révoque toutes les sessions, puis en ouvre une nouvelle. */
   async changePassword(user: AuthUser, dto: ChangePasswordDto, client: ClientContext): Promise<IssuedTokens> {
-    const row = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    const row = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id }, include: { tenant: { select: { name: true } } } });
     if (!(await argon2.verify(row.passwordHash, dto.currentPassword))) {
       throw unprocessable('WRONG_PASSWORD', 'Le mot de passe actuel est incorrect.');
     }
     if (dto.currentPassword === dto.newPassword) {
       throw unprocessable('SAME_PASSWORD', "Le nouveau mot de passe doit être différent de l'ancien.");
     }
+    assertStrongPassword(dto.newPassword, [row.email, row.tenant.name]);
     const passwordHash = await hashPassword(dto.newPassword);
     await this.prisma.$transaction([
       this.prisma.user.update({ where: { id: user.id }, data: { passwordHash, mustChangePassword: false, tokensRevokedAt: new Date() } }),
