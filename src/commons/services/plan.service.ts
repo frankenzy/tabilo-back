@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
-import { FEATURE_LABELS, PLANS, planWith, type PlanFeature } from '../constants/plans';
+import { FEATURE_LABELS, PLAN_ORDER, type PlanFeature } from '../constants/plans';
+import { PlanCatalogService } from './plan-catalog.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { forbidden } from '../utils/errors';
 
@@ -11,11 +12,14 @@ type Limit = 'establishments' | 'tablesPerEstablishment' | 'staffPerEstablishmen
  */
 @Injectable()
 export class PlanService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly catalog: PlanCatalogService,
+  ) {}
 
   private async planOf(db: Pick<Tx, 'tenant'>, tenantId: string) {
     const { plan } = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true } });
-    return PLANS[plan];
+    return this.catalog.get(plan);
   }
 
   async hasFeature(tenantId: string, feature: PlanFeature, db: Pick<Tx, 'tenant'> = this.prisma): Promise<boolean> {
@@ -26,7 +30,9 @@ export class PlanService {
   async assertFeature(tenantId: string, feature: PlanFeature, db: Pick<Tx, 'tenant'> = this.prisma): Promise<void> {
     const plan = await this.planOf(db, tenantId);
     if (plan.features.includes(feature)) return;
-    throw forbidden('PLAN_FEATURE_LOCKED', `Module compris dans la formule ${planWith(feature).name} : ${FEATURE_LABELS[feature].charAt(0).toLowerCase()}${FEATURE_LABELS[feature].slice(1)}.`);
+    const moduleName = `${FEATURE_LABELS[feature].charAt(0).toLowerCase()}${FEATURE_LABELS[feature].slice(1)}`;
+    const holder = await this.catalog.smallestWith(feature);
+    throw forbidden('PLAN_FEATURE_LOCKED', holder ? `Module compris dans la formule ${holder.name} : ${moduleName}.` : `Module non compris dans votre formule : ${moduleName}.`);
   }
 
   /**
@@ -50,7 +56,8 @@ export class PlanService {
       label = `${max} membres d’équipe`;
     }
     if (count < max) return;
-    const next = plan.key === 'essentiel' ? 'Pro' : 'Premium';
-    throw forbidden('PLAN_LIMIT_REACHED', `Votre formule ${plan.name} compte ${label}. Passez à ${next} pour en ajouter.`);
+    const next = PLAN_ORDER[PLAN_ORDER.indexOf(plan.key) + 1];
+    const upgrade = next ? ` Passez à ${(await this.catalog.get(next)).name} pour en ajouter.` : '';
+    throw forbidden('PLAN_LIMIT_REACHED', `Votre formule ${plan.name} compte ${label}.${upgrade}`);
   }
 }
