@@ -129,19 +129,18 @@ export class AuthService {
       await argon2.verify(await this.dummyHash, dto.password);
       throw invalid();
     }
-    if (user.lockedUntil && user.lockedUntil > new Date()) {
+    // Une tentative est réservée avant le hachage : des requêtes simultanées ne dépassent pas les 5 essais.
+    const [attempt] = await this.prisma.$queryRaw<{ failedLoginCount: number }[]>`
+      UPDATE "User" SET "failedLoginCount" = "failedLoginCount" + 1
+      WHERE id = ${user.id}::uuid AND ("lockedUntil" IS NULL OR "lockedUntil" <= now()) AND "failedLoginCount" < ${MAX_FAILED_LOGINS}
+      RETURNING "failedLoginCount"`;
+    if (!attempt) {
       await this.audit.recordSafely({ action: 'security.login_locked', tenantId: user.tenantId, actorId: user.id, ip: client.ip });
       throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
     }
     const valid = await argon2.verify(user.passwordHash, dto.password);
     if (!valid) {
-      // Incrément fait par la base : des tentatives simultanées ne peuvent pas écraser le compteur.
-      const { failedLoginCount } = await this.prisma.user.update({
-        where: { id: user.id },
-        data: { failedLoginCount: { increment: 1 } },
-        select: { failedLoginCount: true },
-      });
-      const lock = failedLoginCount >= MAX_FAILED_LOGINS;
+      const lock = attempt.failedLoginCount >= MAX_FAILED_LOGINS;
       if (lock) {
         await this.prisma.user.update({
           where: { id: user.id },

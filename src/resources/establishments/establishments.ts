@@ -187,8 +187,8 @@ export class EstablishmentsService {
     // Spec 035, R6 et spec 034, R3 : pas de nouvel établissement si le compte est suspendu ou à sa limite.
     const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { accountState: true } });
     if (tenant.accountState === 'suspended') throw forbidden('ACCOUNT_SUSPENDED', 'Votre abonnement est suspendu.');
-    await this.plans.assertLimit(user.tenantId, 'establishments');
     return this.prisma.$transaction(async (tx) => {
+      await this.plans.assertLimit(tx, user.tenantId, 'establishments');
       const establishment = await tx.establishment.create({
         data: { tenantId: user.tenantId, ...dto, timezone: dto.timezone ?? 'Africa/Abidjan' },
         select: SELECT,

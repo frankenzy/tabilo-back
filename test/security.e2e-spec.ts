@@ -57,9 +57,12 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
 
     it('verrouille aussi quand les mauvais mots de passe arrivent en même temps', async () => {
       const victim = await registerTenant(t, 'Rafale');
-      await Promise.all(
+      const responses = await Promise.all(
         Array.from({ length: 20 }, () => t.http.post('/api/v1/auth/login').send({ email: victim.email, password: 'mauvais-mot-de-passe' })),
       );
+      // Audit du 2026-12-18, constat 3 : au plus 5 mots de passe vérifiés, même en rafale.
+      expect(responses.filter((res) => res.body.code === 'INVALID_CREDENTIALS')).toHaveLength(5);
+      expect(responses.filter((res) => res.body.code === 'ACCOUNT_LOCKED')).toHaveLength(15);
       const locked = await t.http.post('/api/v1/auth/login').send({ email: victim.email, password: PASSWORD });
       expect(locked.body.code).toBe('ACCOUNT_LOCKED');
     });

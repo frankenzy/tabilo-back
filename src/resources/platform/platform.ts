@@ -147,17 +147,14 @@ export class PlatformService {
       await argon2.verify(await this.dummyHash, dto.password);
       throw invalid();
     }
-    if (admin.lockedUntil && admin.lockedUntil > new Date()) {
-      throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
-    }
+    // Une tentative est réservée avant le hachage : des requêtes simultanées ne dépassent pas les 5 essais.
+    const [attempt] = await this.prisma.$queryRaw<{ failedLoginCount: number }[]>`
+      UPDATE "PlatformAdmin" SET "failedLoginCount" = "failedLoginCount" + 1
+      WHERE id = ${admin.id}::uuid AND ("lockedUntil" IS NULL OR "lockedUntil" <= now()) AND "failedLoginCount" < ${MAX_FAILED}
+      RETURNING "failedLoginCount"`;
+    if (!attempt) throw unauthorized('ACCOUNT_LOCKED', `Trop de tentatives. Réessayez dans ${LOCK_MINUTES} minutes.`);
     if (!(await argon2.verify(admin.passwordHash, dto.password))) {
-      // Incrément fait par la base : des tentatives simultanées ne peuvent pas écraser le compteur.
-      const { failedLoginCount } = await this.prisma.platformAdmin.update({
-        where: { id: admin.id },
-        data: { failedLoginCount: { increment: 1 } },
-        select: { failedLoginCount: true },
-      });
-      if (failedLoginCount >= MAX_FAILED) {
+      if (attempt.failedLoginCount >= MAX_FAILED) {
         await this.prisma.platformAdmin.update({
           where: { id: admin.id },
           data: { failedLoginCount: 0, lockedUntil: new Date(Date.now() + LOCK_MINUTES * 60_000) },
