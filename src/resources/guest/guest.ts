@@ -11,7 +11,7 @@ import {
 } from 'class-validator';
 import { AllowSettledSession, CurrentGuest, Public } from '../../commons/decorators';
 import { GuestSessionGuard, SESSION_HEADER } from '../../commons/guards/guest-session.guard';
-import { PrismaService } from '../../commons/prisma/prisma.service';
+import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import type { GuestSession } from '../../commons/types';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { freeMarker } from '../../commons/utils/zone';
@@ -30,6 +30,7 @@ const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? val
 /** Sessions ouvrables par table sur 10 minutes : borne l'abus d'un QR photographié. */
 const MAX_SESSIONS_PER_TABLE_WINDOW = 20;
 const SESSION_WINDOW_MS = 10 * 60_000;
+const IDLE_RECLAIM_MS = 5 * 60_000;
 
 export class OpenSessionDto {
   @ApiProperty({ description: 'Code lu dans le QR de la table' })
@@ -193,10 +194,7 @@ export class GuestService {
         tx.tableSession.findMany({ where: { tableId: qr.tableId, status: 'open' }, select: { markerIndex: true } }),
         tx.tableSession.findFirst({ where: { tableId: qr.tableId }, orderBy: { openedAt: 'desc' }, select: { markerIndex: true } }),
       ]);
-      const markerIndex = freeMarker(open.map((s) => s.markerIndex), last?.markerIndex ?? null);
-      if (markerIndex === null) {
-        throw tooMany('TOO_MANY_SESSIONS', 'Trop de connexions pour cette table. Adressez-vous au personnel.');
-      }
+      const markerIndex = freeMarker(open.map((s) => s.markerIndex), last?.markerIndex ?? null) ?? (await this.reclaimIdleMarker(tx, qr.tableId, now));
       return tx.tableSession.create({
         data: {
           tenantId: qr.tenantId,
@@ -211,6 +209,21 @@ export class GuestService {
       });
     });
     return { token, expiresAt: expiresAt.toISOString(), ...(await this.context({ ...session })) };
+  }
+
+  /**
+   * Spec 027, R2 (amendement du 2026-12-18) : table pleine, la plus ancienne session restée sans demande depuis
+   * 5 minutes au moins est fermée et cède son repère. Sinon, refus.
+   */
+  private async reclaimIdleMarker(tx: Tx, tableId: string, now: Date): Promise<number> {
+    const idle = await tx.tableSession.findFirst({
+      where: { tableId, status: 'open', requestCount: 0, openedAt: { lte: new Date(now.getTime() - IDLE_RECLAIM_MS) } },
+      orderBy: { openedAt: 'asc' },
+      select: { id: true, markerIndex: true },
+    });
+    if (!idle) throw tooMany('TOO_MANY_SESSIONS', 'Trop de connexions pour cette table. Adressez-vous au personnel.');
+    await tx.tableSession.update({ where: { id: idle.id }, data: { status: 'expired', closedAt: now } });
+    return idle.markerIndex;
   }
 
   /** Ce que le client voit : nom du lieu, sa table, les demandes possibles. Rien d'autre. */

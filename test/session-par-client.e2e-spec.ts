@@ -1,3 +1,4 @@
+import { hashToken } from '../src/commons/utils/crypto';
 import { UnpaidAlertsService } from '../src/resources/unpaid-alerts/unpaid-alerts';
 import { Account, addStaff, createTable, Guest, openSession, registerTenant, startApp, TestApp } from './helpers';
 
@@ -80,6 +81,24 @@ describe('Spec 027 — une session par client', () => {
     expect(new Set(markers).size).toBe(16);
     const over = await t.http.post('/api/v1/guest/sessions').send({ code: table.code }).expect(429);
     expect(over.body.code).toBe('TOO_MANY_SESSIONS');
+  });
+
+  it('CA-027-26 — table pleine de sessions vides : la plus ancienne sans demande cède son repère', async () => {
+    const { table, order } = await shop('Repères vides');
+    const opened = await Promise.all(Array.from({ length: 16 }, () => t.http.post('/api/v1/guest/sessions').send({ code: table.code }).expect(201)));
+    const sessions = opened.map((res) => ({ token: res.body.token as string, marker: res.body.marker as number }));
+    expect((await t.http.post('/api/v1/guest/sessions').send({ code: table.code }).expect(429)).body.code).toBe('TOO_MANY_SESSIONS');
+
+    const [customer, idle] = sessions;
+    await order({ token: customer.token, headers: { 'x-table-session': customer.token }, typeIds: [] }, 1, 'pending');
+    // Plus ancienne en premier : celle qui a commandé, puis la plus ancienne restée vide.
+    for (const [index, session] of sessions.entries()) {
+      await t.prisma.tableSession.update({ where: { tokenHash: hashToken(session.token) }, data: { openedAt: new Date(Date.now() - (30 - index) * 60_000) } });
+    }
+    const next = await t.http.post('/api/v1/guest/sessions').send({ code: table.code }).expect(201);
+    expect(next.body.marker).toBe(idle.marker);
+    await t.http.get('/api/v1/guest/session').set('x-table-session', idle.token).expect(401);
+    await t.http.get('/api/v1/guest/session').set('x-table-session', customer.token).expect(200);
   });
 
   it('CA-027-03 — la commande porte le repère du client, côté personnel', async () => {
