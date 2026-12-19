@@ -8,6 +8,7 @@ import { FastifyAdapter, NestFastifyApplication } from '@nestjs/platform-fastify
 import { IoAdapter } from '@nestjs/platform-socket.io';
 import { randomUUID } from 'node:crypto';
 import { AppModule } from './app.module';
+import { ATTACHMENT_MAX_BYTES, ATTACHMENT_TYPES } from './resources/platform/platform-finance';
 import { AppEnv, loadEnv } from './commons/config/env';
 
 /** Partagé par main.ts et les tests d'intégration. */
@@ -42,6 +43,8 @@ export async function createApp(): Promise<{ app: NestFastifyApplication; env: A
     maxAge: 600,
   });
   const fastify = app.getHttpAdapter().getInstance();
+  // Spec 057, R5 : justificatif envoyé en octets bruts, avec sa propre limite ; les corps JSON gardent la leur.
+  fastify.addContentTypeParser(ATTACHMENT_TYPES, { parseAs: 'buffer', bodyLimit: ATTACHMENT_MAX_BYTES }, (_request, body, done) => done(null, body));
   fastify.addHook('preValidation', async (request, reply) => {
     if (containsForbiddenCharacters(request.body)) {
       await reply.code(400).send({ statusCode: 400, code: 'VALIDATION_FAILED', message: 'Caractère non autorisé dans le texte.', requestId: String(request.id) });

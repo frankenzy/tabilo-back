@@ -1117,3 +1117,113 @@ model OrderReceiptCounter {
 
   @@id([establishmentId, year])
 }
+
+/// Spec 057, R6 et R6 bis : catégories fixes ; les quatre dernières sont celles des autres entrées.
+enum FinanceCategory {
+  hosting
+  telecom
+  equipment
+  marketing
+  transport
+  salaries
+  fees
+  legal
+  other
+  contribution
+  grant
+  service
+  other_income
+}
+
+enum FinanceEntryKind {
+  expense
+  income
+}
+
+/// Spec 057 : dépense ou autre entrée d'argent de la plateforme ; la caisse reprend le moyen de paiement de la spec 037.
+model FinanceEntry {
+  id             String           @id @default(uuid()) @db.Uuid
+  kind           FinanceEntryKind
+  amountMinor    Int
+  date           DateTime         @db.Date
+  category       FinanceCategory
+  account        PaymentMethod
+  label          String
+  supplier       String?
+  note           String?
+  /// R9 : frais d'un virement, annulés avec lui.
+  transferId     String?          @db.Uuid
+  /// R10 : charge récurrente confirmée pour ce mois (`AAAA-MM`).
+  recurringId    String?          @db.Uuid
+  recurringMonth String?
+  version        Int              @default(1)
+  createdById    String           @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(3)
+  cancelledAt    DateTime?        @db.Timestamptz(3)
+  cancelReason   String?
+
+  transfer   FinanceTransfer?   @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  recurring  FinanceRecurring?  @relation(fields: [recurringId], references: [id], onDelete: Restrict)
+  attachment FinanceAttachment?
+
+  @@unique([recurringId, recurringMonth])
+  @@index([date])
+}
+
+/// Spec 057, R5 : justificatif, à part pour que les listes ne chargent pas les octets.
+model FinanceAttachment {
+  entryId   String   @id @db.Uuid
+  mime      String
+  data      Bytes
+  size      Int
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  entry FinanceEntry @relation(fields: [entryId], references: [id], onDelete: Restrict)
+}
+
+/// Spec 057, R9 : virement entre deux caisses ; ses frais sont une dépense liée.
+model FinanceTransfer {
+  id           String        @id @default(uuid()) @db.Uuid
+  fromAccount  PaymentMethod
+  toAccount    PaymentMethod
+  amountMinor  Int
+  feeMinor     Int           @default(0)
+  date         DateTime      @db.Date
+  note         String?
+  createdById  String        @db.Uuid
+  createdAt    DateTime      @default(now()) @db.Timestamptz(3)
+  cancelledAt  DateTime?     @db.Timestamptz(3)
+  cancelReason String?
+
+  fees FinanceEntry[]
+
+  @@index([date])
+}
+
+/// Spec 057, R10 : charge proposée chaque mois à partir de `dayOfMonth`.
+model FinanceRecurring {
+  id            String          @id @default(uuid()) @db.Uuid
+  label         String
+  category      FinanceCategory
+  account       PaymentMethod
+  amountMinor   Int
+  supplier      String?
+  dayOfMonth    Int
+  /// Premier mois proposé (`AAAA-MM`).
+  startMonth    String
+  skippedMonths String[]        @default([])
+  createdById   String          @db.Uuid
+  createdAt     DateTime        @default(now()) @db.Timestamptz(3)
+  stoppedAt     DateTime?       @db.Timestamptz(3)
+
+  entries FinanceEntry[]
+}
+
+/// Spec 057, R3 : sans ligne, le solde de départ vaut 0 au 1er janvier 2026.
+model FinanceOpeningBalance {
+  account     PaymentMethod @id
+  amountMinor Int
+  date        DateTime      @db.Date
+  updatedById String        @db.Uuid
+  updatedAt   DateTime      @default(now()) @db.Timestamptz(3)
+}

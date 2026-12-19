@@ -1,5 +1,5 @@
 import {
-  Body, CanActivate, Controller, ExecutionContext, Delete, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards,
+  Body, Controller, Delete, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
@@ -23,14 +23,13 @@ import { rateLimit } from '../../commons/utils/rate-limit';
 import { hashPassword } from '../auth/auth.service';
 import { addMonths, SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
 import { PlatformDashboardService } from './platform-dashboard';
+import { PlatformFinanceController, PlatformFinanceService } from './platform-finance';
+import { adminOf, PLATFORM_COOKIE, PlatformGuard } from './platform-guard';
 import { CreatePlanDto, PlanReasonDto, PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
 
 /** Spec 036, R7 : session de 8 heures, cookie HttpOnly limité aux routes de la plateforme. */
-export const PLATFORM_COOKIE = 'tabilo_pf';
 const COOKIE_PATH = '/api/v1/platform';
 const SESSION_HOURS = 8;
-/** Spec 052, R5. */
-const IDLE_MS = 30 * 60_000;
 const MAX_FAILED = 5;
 const LOCK_MINUTES = 15;
 const RESET_HOURS = 24;
@@ -99,47 +98,6 @@ export class ListTenantsQuery {
 
   @ApiPropertyOptional() @IsOptional() @Transform(trim) @IsString() @MaxLength(80)
   q?: string;
-}
-
-interface PlatformRequest extends FastifyRequest {
-  platformAdmin?: { id: string; name: string; email: string };
-}
-
-/**
- * Spec 036, R2 : n'accepte qu'une session de la console. Sans elle, la route répond 404, comme si elle n'existait pas ;
- * un jeton d'un compte client n'y ouvre rien.
- */
-@Injectable()
-export class PlatformGuard implements CanActivate {
-  constructor(private readonly prisma: PrismaService) {}
-
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const request = context.switchToHttp().getRequest<PlatformRequest>();
-    const token = (request.cookies as Record<string, string | undefined> | undefined)?.[PLATFORM_COOKIE];
-    const session = token
-      ? await this.prisma.platformSession.findUnique({
-          where: { tokenHash: hashToken(token) },
-          include: { admin: { select: { id: true, name: true, email: true, disabledAt: true } } },
-        })
-      : null;
-    const now = Date.now();
-    const idle = session ? now - session.lastSeenAt.getTime() > IDLE_MS : true;
-    if (!session || session.revokedAt || session.expiresAt.getTime() <= now || idle || session.admin.disabledAt) {
-      throw notFound('NOT_FOUND', 'Introuvable.');
-    }
-    // Une écriture par minute au plus : assez précis pour 30 minutes d'inactivité.
-    if (now - session.lastSeenAt.getTime() > 60_000) {
-      await this.prisma.platformSession.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
-    }
-    request.platformAdmin = { id: session.admin.id, name: session.admin.name, email: session.admin.email };
-    return true;
-  }
-}
-
-function adminOf(request: FastifyRequest): { id: string; name: string; email: string } {
-  const admin = (request as PlatformRequest).platformAdmin;
-  if (!admin) throw new Error('PlatformGuard absent');
-  return admin;
 }
 
 @Injectable()
@@ -621,9 +579,10 @@ export class PlatformController {
 
 @Module({
   imports: [SubscriptionModule],
-  controllers: [PlatformAuthController, PlatformController],
-  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService],
+  controllers: [PlatformAuthController, PlatformController, PlatformFinanceController],
+  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService, PlatformFinanceService],
 })
 export class PlatformModule {}
 
 export { createPlatformAdmin, PLATFORM_PASSWORD_MIN } from './platform-admin';
+export { PLATFORM_COOKIE } from './platform-guard';
