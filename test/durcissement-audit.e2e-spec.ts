@@ -16,6 +16,7 @@ describe('Spec 052 — durcissement après l’audit', () => {
       establishmentName: 'Chez Awa',
       firstName: 'Awa',
       lastName: 'Koné',
+      phone: '0708091011',
       email: `awa.kone@${unique('x')}.example.ci`,
       password,
       acceptTerms: true,

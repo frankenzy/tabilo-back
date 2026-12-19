@@ -61,7 +61,7 @@ export class PrivacyService {
       this.prisma.menuItem.findMany({ where, include: { bundleGroups: true, optionGroups: { include: { options: true } } } }),
       this.prisma.diningArea.findMany({ where }),
       this.prisma.diningTable.findMany({ where }),
-      this.prisma.user.findMany({ where, select: { id: true, email: true, firstName: true, lastName: true, status: true, createdAt: true } }),
+      this.prisma.user.findMany({ where, select: { id: true, email: true, firstName: true, lastName: true, phone: true, status: true, createdAt: true } }),
       this.prisma.membership.findMany({ where, select: { userId: true, establishmentId: true, roleId: true, revokedPermissions: true } }),
       this.prisma.role.findMany({ where: { OR: [{ tenantId }, { tenantId: null }] }, select: { id: true, key: true, name: true, permissions: true } }),
       this.prisma.serviceRequest.findMany({ where: { ...where, totalMinor: { not: null } }, include: { items: true, table: { select: { label: true } } }, orderBy: { createdAt: 'asc' } }),
@@ -89,8 +89,8 @@ export class PrivacyService {
       },
       {
         name: 'equipe.csv',
-        data: toCsv([['Prénom', 'Nom', 'E-mail', 'État', 'Rôle'], ...users.map((u) => [
-          u.firstName, u.lastName, u.email, u.status,
+        data: toCsv([['Prénom', 'Nom', 'E-mail', 'Téléphone', 'État', 'Rôle'], ...users.map((u) => [
+          u.firstName, u.lastName, u.email, u.phone ?? '', u.status,
           memberships.filter((m) => m.userId === u.id).map((m) => roles.find((r) => r.id === m.roleId)?.name ?? '').join(', '),
         ])]),
       },
@@ -169,7 +169,7 @@ export class PrivacyService {
     for (const user of stale) {
       await this.prisma.user.update({
         where: { id: user.id },
-        data: { email: `ancien-${user.id}@supprime.invalid`, firstName: 'Ancien', lastName: 'membre', passwordHash: `!${randomBytes(24).toString('hex')}` },
+        data: { email: `ancien-${user.id}@supprime.invalid`, firstName: 'Ancien', lastName: 'membre', phone: null, passwordHash: `!${randomBytes(24).toString('hex')}` },
       });
     }
   }

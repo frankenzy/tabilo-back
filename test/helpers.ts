@@ -59,6 +59,7 @@ export async function registerTenant(t: TestApp, name = 'Maquis'): Promise<Accou
       establishmentName: name,
       firstName: 'Awa',
       lastName: 'Koné',
+      phone: '07 08 09 10 11',
       email,
       password: PASSWORD,
       // Spec 041, R2.

@@ -257,7 +257,7 @@ export class PlatformService {
     const [owners, log, [summary], plans] = await Promise.all([
       this.prisma.user.findMany({
         where: { tenantId: id, memberships: { some: { role: { key: 'owner', tenantId: null } } } },
-        select: { id: true, firstName: true, lastName: true, email: true, status: true },
+        select: { id: true, firstName: true, lastName: true, email: true, phone: true, status: true },
       }),
       this.prisma.platformAuditLog.findMany({ where: { tenantId: id }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.listTenants({}).then((list) => list.filter((row) => row.id === id)),
