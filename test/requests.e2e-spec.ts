@@ -137,16 +137,10 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
 
   describe('cycle de vie', () => {
     let floor: Floor;
-    let typeId: string;
     beforeAll(async () => {
       floor = await createTable(t, owner);
-      const types = await t.http.get(`${owner.base}/request-types`).set(owner.auth).expect(200);
-      typeId = types.body[0].id;
     });
-    const staffRequest = async () => {
-      const res = await t.http.post(`${waiter1.base}/requests`).set(waiter1.auth).send({ tableId: floor.tableId, requestTypeId: typeId }).expect(201);
-      return res.body.id as string;
-    };
+    const freshRequest = async () => guestRequest(t, await openSession(t, (await createTable(t, owner)).code));
 
     it('déroule le parcours nominal et historise chaque étape', async () => {
       const guest = await openSession(t, floor.code);
@@ -174,7 +168,7 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
     });
 
     it('refuse les transitions interdites et les états terminaux', async () => {
-      const id = await staffRequest();
+      const id = await freshRequest();
       expect((await act(waiter1, id, 'start')).status).toBe(403); // pas encore affectée à waiter1
       expect((await act(owner, id, 'resolve')).body.code).toBe('INVALID_TRANSITION');
       expect((await act(owner, id, 'start')).body.code).toBe('INVALID_TRANSITION');
@@ -192,7 +186,7 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
 
     it("n'accorde qu'une seule acceptation quand deux serveurs acceptent en même temps", async () => {
       for (let round = 0; round < 5; round += 1) {
-        const id = await staffRequest();
+        const id = await freshRequest();
         const [r1, r2] = await Promise.all([act(waiter1, id, 'accept'), act(waiter2, id, 'accept')]);
         expect([r1.status, r2.status].sort()).toEqual([200, 409]);
         const winner = r1.status === 200 ? waiter1 : waiter2;
@@ -205,7 +199,7 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
     });
 
     it('réserve une demande à son destinataire, sauf supervision', async () => {
-      const id = await staffRequest();
+      const id = await freshRequest();
       await act(waiter1, id, 'accept').expect(200);
       expect((await act(waiter2, id, 'start')).status).toBe(403);
       expect((await act(waiter2, id, 'accept')).status).toBe(409);
@@ -215,7 +209,7 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
     });
 
     it('gère affectation, libération justifiée, réaffectation et transfert', async () => {
-      const id = await staffRequest();
+      const id = await freshRequest();
       expect((await act(owner, id, 'assign', { assigneeId: waiter1.userId }).expect(200)).body.status).toBe('assigned');
       expect((await act(waiter1, id, 'release', {})).status).toBe(400); // motif obligatoire
       expect((await act(owner, id, 'assign', { assigneeId: waiter2.userId })).status).toBe(422); // réaffectation sans motif
@@ -297,18 +291,20 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
     it('calcule des indicateurs exacts à partir des horodatages (médiane ≠ moyenne)', async () => {
       const tenant = await registerTenant(t, 'Mesures');
       const floor = await createTable(t, tenant);
-      const all = await t.http.get(`${tenant.base}/request-types`).set(tenant.auth).expect(200);
-      // Specs 028 et 029 : le personnel ne saisit que des demandes de service ou des appels (ni addition, ni message, ni commande).
-      const types = { body: (all.body as { id: string; kind: string }[]).filter((type) => type.kind === 'service' || type.kind === 'call') };
+      // Types par défaut : appel, eau, assistance (l'addition est refusée sans rien à régler).
+      const typeIndexes = [0, 1, 3];
+      // Annulée d'abord : une demande encore active du même type sur la table serait reprise au lieu d'être créée.
+      const cancelled = await guestRequest(t, await openSession(t, floor.code), 3);
+      await t.http.post(`${tenant.base}/requests/${cancelled}/cancel`).set(tenant.auth).send({}).expect(200);
       const base = Date.now() - 3_600_000;
       // Prises en charge en 60 s, 120 s et 600 s : médiane 120 s, moyenne 260 s.
       const accepts = [60, 120, 600];
       for (const [index, seconds] of accepts.entries()) {
-        const res = await t.http.post(`${tenant.base}/requests`).set(tenant.auth)
-          .send({ tableId: floor.tableId, requestTypeId: types.body[index].id, takeIt: true }).expect(201);
+        const id = await guestRequest(t, await openSession(t, floor.code), typeIndexes[index]);
+        await act(tenant, id, 'accept').expect(200);
         const createdAt = new Date(base + index * 1000);
         await t.prisma.serviceRequest.update({
-          where: { id: res.body.id },
+          where: { id },
           data: {
             createdAt,
             dueAt: new Date(createdAt.getTime() + 180_000),
@@ -316,9 +312,6 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
           },
         });
       }
-      const cancelled = await t.http.post(`${tenant.base}/requests`).set(tenant.auth)
-        .send({ tableId: floor.tableId, requestTypeId: types.body[2].id }).expect(201);
-      await t.http.post(`${tenant.base}/requests/${cancelled.body.id}/cancel`).set(tenant.auth).send({}).expect(200);
 
       const report = await t.http.get(`${tenant.base}/analytics/report`)
         .query({ from: new Date(base - 60_000).toISOString(), to: new Date(Date.now() + 60_000).toISOString() })

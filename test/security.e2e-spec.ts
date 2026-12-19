@@ -194,15 +194,10 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
       await t.http.post(`${a.base}/tables/${floorB.tableId}/qr/regenerate`).set(a.auth).expect(404);
       await t.http.post(`${a.base}/tables/${floorB.tableId}/sessions/close`).set(a.auth).expect(404);
       // Références croisées dans le corps de la requête.
-      await t.http.post(`${a.base}/requests`).set(a.auth).send({ tableId: floorB.tableId, requestTypeId: typeB }).expect(404);
       await t.http.post(`${a.base}/tables`).set(a.auth).send({ areaId: floorB.areaId, label: 'Z9' }).expect(404);
-      const mine = await t.http.get(`${a.base}/request-types`).set(a.auth).expect(200);
-      await t.http.post(`${a.base}/requests`).set(a.auth).send({ tableId: floorA.tableId, requestTypeId: typeB }).expect(404);
       // Affectation à un utilisateur d'un autre tenant.
-      const own = await t.http
-        .post(`${a.base}/requests`).set(a.auth)
-        .send({ tableId: floorA.tableId, requestTypeId: mine.body[0].id }).expect(201);
-      await t.http.post(`${a.base}/requests/${own.body.id}/assign`).set(a.auth).send({ assigneeId: b.userId }).expect(422);
+      const own = await guestRequest(t, await openSession(t, floorA.code));
+      await t.http.post(`${a.base}/requests/${own}/assign`).set(a.auth).send({ assigneeId: b.userId }).expect(422);
       await t.http.patch(`${a.base}/staff/${b.userId}`).set(a.auth).send({ status: 'disabled' }).expect(404);
 
       // Rien n'a bougé chez B.

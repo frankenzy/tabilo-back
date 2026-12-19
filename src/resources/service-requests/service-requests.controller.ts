@@ -4,7 +4,6 @@ import { CurrentScope, RequirePermissions } from '../../commons/decorators';
 import type { Scope } from '../../commons/types';
 import {
   AssignRequestDto,
-  CreateStaffRequestDto,
   ListRequestsQuery,
   OptionalReasonDto,
   ReasonDto,
@@ -24,13 +23,6 @@ export class ServiceRequestsController {
   @ApiOperation({ summary: 'Lister les demandes (filtres, pagination)' })
   list(@CurrentScope() scope: Scope, @Query() query: ListRequestsQuery) {
     return this.requests.list(scope, query);
-  }
-
-  @Post()
-  @RequirePermissions('requests.create')
-  @ApiOperation({ summary: 'Créer une demande pour une table (client sans smartphone)' })
-  create(@CurrentScope() scope: Scope, @Body() dto: CreateStaffRequestDto) {
-    return this.requests.createByStaff(scope, dto);
   }
 
   @Post('settle-table')

@@ -12,7 +12,7 @@ import { AuditService } from '../../commons/services/audit.service';
 import { DomainEventType, OutboxService } from '../outbox/outbox.service';
 import { OrderReceiptView, ReceiptsService } from '../receipts/receipts.service';
 import { billSummaries, closeBillRequests, isPayable, PAYABLE } from './bill';
-import { AssignRequestDto, CreateStaffRequestDto, ListRequestsQuery } from './dto';
+import { AssignRequestDto, ListRequestsQuery } from './dto';
 import { ACTIVE_STATUSES, canTransition, TERMINAL_STATUSES } from './request-lifecycle';
 import {
   GuestRequestView,
@@ -203,38 +203,6 @@ export class ServiceRequestsService {
   /** Vue par identifiant, sans contrôle de périmètre : réservée aux diffuseurs internes. */
   async loadForBroadcast(tx: Tx, requestId: string) {
     return tx.serviceRequest.findUnique({ where: { id: requestId }, include: REQUEST_INCLUDE });
-  }
-
-  async createByStaff(scope: Scope, dto: CreateStaffRequestDto): Promise<RequestView> {
-    const id = await this.prisma.$transaction(async (tx) => {
-      const table = await tx.diningTable.findFirst({
-        where: { id: dto.tableId, establishmentId: scope.establishmentId, tenantId: scope.tenantId, archivedAt: null },
-        select: { id: true, areaId: true },
-      });
-      if (!table) throw notFound('TABLE_NOT_FOUND', 'Table introuvable.');
-      // Spec 029 : le personnel peut aussi saisir un appel pour une table.
-      const type = await this.loadServiceType(tx, scope.establishmentId, dto.requestTypeId, ['service', 'call']);
-      const created = await this.insert(tx, {
-        scope,
-        table,
-        type,
-        note: dto.note,
-        source: 'staff',
-        actor: staffActor(scope),
-        sessionId: null,
-        idempotencyKey: null,
-      });
-      if (dto.takeIt) {
-        if (!can(scope, 'requests.handle')) {
-          throw forbidden('PERMISSION_DENIED', "Vous n'avez pas les droits pour traiter une demande.");
-        }
-        const assigned = await this.stepAssign(tx, created, scope.userId, staffActor(scope), { silent: true });
-        await this.stepAccept(tx, assigned, staffActor(scope));
-      }
-      return created.id;
-    });
-    this.outbox.kick();
-    return this.view(id);
   }
 
   async createByGuest(
