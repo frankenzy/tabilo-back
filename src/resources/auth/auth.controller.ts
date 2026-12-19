@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Patch, Post, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { rateLimit } from '../../commons/utils/rate-limit';
@@ -7,7 +7,7 @@ import { APP_ENV, AppEnv } from '../../commons/config/env';
 import { AllowPendingPassword, CurrentUser, Public } from '../../commons/decorators';
 import type { AuthUser } from '../../commons/types';
 import { AuthService, ClientContext, IssuedTokens } from './auth.service';
-import { ChangePasswordDto, LoginDto, RegisterDto, ResetPasswordDto } from './dto';
+import { ChangePasswordDto, LoginDto, RegisterDto, ResetPasswordDto, UpdateProfileDto } from './dto';
 
 const REFRESH_COOKIE = 'tabilo_rt';
 const COOKIE_PATH = '/api/v1/auth';
@@ -77,6 +77,14 @@ export class AuthController {
   @ApiOperation({ summary: 'Profil, établissements accessibles et permissions' })
   me(@CurrentUser() user: AuthUser) {
     return this.auth.me(user);
+  }
+
+  @ApiBearerAuth()
+  @Throttle(rateLimit(10, 60_000))
+  @Patch('me')
+  @ApiOperation({ summary: 'Modifier son téléphone (spec 055, R6)' })
+  updateProfile(@CurrentUser() user: AuthUser, @Body() dto: UpdateProfileDto) {
+    return this.auth.updateProfile(user, dto);
   }
 
   @ApiBearerAuth()

@@ -350,6 +350,8 @@ model User {
   passwordHash       String
   firstName          String
   lastName           String
+  /// Spec 055, R3 : « +225 » suivi de 10 chiffres.
+  phone              String?
   status             UserStatus @default(active)
   mustChangePassword Boolean    @default(false)
   failedLoginCount   Int        @default(0)

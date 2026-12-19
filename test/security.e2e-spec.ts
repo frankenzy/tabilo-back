@@ -27,7 +27,7 @@ describe('Sécurité : authentification, isolation inter-tenant, permissions', (
 
     it('refuse une adresse e-mail déjà utilisée', async () => {
       const res = await t.http.post('/api/v1/auth/register').send({
-        organizationName: 'Copie', establishmentName: 'Copie', firstName: 'A', lastName: 'B', email: a.email, password: PASSWORD, acceptTerms: true,
+        organizationName: 'Copie', establishmentName: 'Copie', firstName: 'A', lastName: 'B', phone: '0708091011', email: a.email, password: PASSWORD, acceptTerms: true,
       });
       expect(res.status).toBe(409);
     });

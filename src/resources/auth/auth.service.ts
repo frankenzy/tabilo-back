@@ -16,7 +16,7 @@ import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, unauthorized, unprocessable } from '../../commons/utils/errors';
 import { assertStrongPassword } from '../../commons/utils/password-strength';
 import { createEstablishmentDefaults } from '../establishments/defaults';
-import { ChangePasswordDto, LoginDto, RegisterDto } from './dto';
+import { ChangePasswordDto, LoginDto, RegisterDto, UpdateProfileDto } from './dto';
 
 const MAX_FAILED_LOGINS = 5;
 const LOCK_MINUTES = 15;
@@ -38,6 +38,7 @@ export interface MeView {
   email: string;
   firstName: string;
   lastName: string;
+  phone: string | null;
   mustChangePassword: boolean;
   tenant: { id: string; name: string };
   /** Spec 034 et 035 : abonnement du compte. */
@@ -106,6 +107,7 @@ export class AuthService {
           passwordHash,
           firstName: dto.firstName,
           lastName: dto.lastName,
+          phone: dto.phone,
         },
       });
       await tx.membership.create({
@@ -249,6 +251,7 @@ export class AuthService {
       email: row.email,
       firstName: row.firstName,
       lastName: row.lastName,
+      phone: row.phone,
       mustChangePassword: row.mustChangePassword,
       tenant: { id: row.tenant.id, name: row.tenant.name },
       // Spec 034 et 035 : formule, état et échéance, pour les cadenas et les bandeaux.
@@ -295,6 +298,11 @@ export class AuthService {
       return updated;
     });
     await this.audit.recordSafely({ action: 'auth.password_reset', tenantId: user.tenantId, actorId: user.id, ip: client.ip });
+  }
+
+  async updateProfile(user: AuthUser, dto: UpdateProfileDto): Promise<MeView> {
+    await this.prisma.user.update({ where: { id: user.id }, data: { phone: dto.phone } });
+    return this.me(user);
   }
 
   /** Changer son mot de passe révoque toutes les sessions, puis en ouvre une nouvelle. */
