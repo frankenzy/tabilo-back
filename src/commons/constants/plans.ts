@@ -31,8 +31,8 @@ export const FEATURE_LABELS: Record<PlanFeature, string> = {
   loyalty: 'La carte de fidélité',
 };
 
-/** Spec 035, R2 et R3 (décisions du porteur, 2026-11-26). */
-export const TRIAL_DAYS = 7;
+/** Spec 056, R1 (essai) et spec 035, R3 (grâce). */
+export const TRIAL_DAYS = 3;
 export const GRACE_DAYS = 7;
 export const WARNING_DAYS = 7;
 
