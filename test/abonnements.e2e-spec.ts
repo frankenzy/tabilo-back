@@ -25,13 +25,13 @@ describe('Specs 034 à 037 — abonnements', () => {
   const setPlan = async (account: Account, plan: 'essentiel' | 'pro' | 'premium') =>
     t.prisma.tenant.update({ where: { id: (await tenantOf(account)).id }, data: { plan } });
 
-  it('CA-035-01 — l’inscription ouvre un essai Pro de 7 jours', async () => {
+  it('CA-056-01 — l’inscription ouvre un essai de 3 jours dans la formule d’essai', async () => {
     const owner = await registerTenant(t, 'Essai');
     const tenant = await tenantOf(owner);
     expect(tenant).toMatchObject({ plan: 'pro', accountState: 'trial' });
     const days = (tenant.paidUntil.getTime() - Date.now()) / DAY;
-    expect(days).toBeGreaterThan(6.9);
-    expect(days).toBeLessThanOrEqual(7);
+    expect(days).toBeGreaterThan(2.9);
+    expect(days).toBeLessThanOrEqual(3);
     const me = await t.http.get('/api/v1/auth/me').set(owner.auth).expect(200);
     expect(me.body.account).toMatchObject({ plan: 'pro', state: 'trial', contact: '+225 05 84 77 73 67' });
   });

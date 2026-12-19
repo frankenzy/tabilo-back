@@ -88,7 +88,7 @@ export class AuthService {
     const passwordHash = await hashPassword(dto.password);
 
     const user = await this.prisma.$transaction(async (tx) => {
-      // Spec 035, R2 : essai de 7 jours ; spec 053, R12 : dans la formule d'essai du moment, verrouillée le temps de l'inscription.
+      // Spec 056, R1 : essai de 3 jours ; spec 053, R12 : dans la formule d'essai du moment, verrouillée le temps de l'inscription.
       const [trialPlan] = await tx.$queryRaw<{ key: string }[]>`SELECT key FROM "PlanDefinition" WHERE "isTrial" FOR SHARE`;
       const tenant = await tx.tenant.create({
         data: {
