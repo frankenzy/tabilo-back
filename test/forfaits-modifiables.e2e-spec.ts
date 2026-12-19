@@ -1,4 +1,4 @@
-import type { PlanKey } from '@prisma/client';
+import type { PlanKey } from '../src/commons/constants/plans';
 import { PlanCatalogService } from '../src/commons/services/plan-catalog.service';
 import { createPlatformAdmin } from '../src/resources/platform/platform';
 import { Account, createTable, openSession, registerTenant, startApp, TestApp, unique } from './helpers';

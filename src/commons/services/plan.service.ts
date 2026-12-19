@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { FEATURE_LABELS, PLAN_ORDER, type PlanFeature } from '../constants/plans';
+import { FEATURE_LABELS, type PlanFeature } from '../constants/plans';
 import { PlanCatalogService } from './plan-catalog.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { forbidden } from '../utils/errors';
@@ -58,8 +58,10 @@ export class PlanService {
       label = `${max} membres d’équipe`;
     }
     if (count < max) return;
-    const next = PLAN_ORDER[PLAN_ORDER.indexOf(plan.key) + 1];
-    const upgrade = next ? ` Passez à ${(await this.catalog.get(next)).name} pour en ajouter.` : '';
+    // Spec 053 : un forfait plus cher n'a pas forcément une limite plus haute ; on propose le premier qui en a une.
+    const ordered = await this.catalog.ordered();
+    const next = ordered.find((candidate) => candidate.monthlyPriceMinor > plan.monthlyPriceMinor && (candidate.limits[limit] === null || candidate.limits[limit]! > max));
+    const upgrade = next ? ` Passez à ${next.name} pour en ajouter.` : '';
     throw forbidden('PLAN_LIMIT_REACHED', `Votre formule ${plan.name} compte ${label}.${upgrade}`);
   }
 }

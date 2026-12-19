@@ -1,7 +1,7 @@
 import { Controller, Get, Injectable, Module, Param, ParseUUIDPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { AccountState, PaymentMethod, PlanKey, Prisma } from '@prisma/client';
-import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanCatalog } from '../../commons/constants/plans';
+import type { AccountState, PaymentMethod, Prisma } from '@prisma/client';
+import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanCatalog, type PlanKey } from '../../commons/constants/plans';
 import { AllowSuspended, CurrentScope } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
@@ -125,7 +125,7 @@ export class SubscriptionService {
       this.prisma.membership.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, user: { status: 'active' } } }),
       this.prisma.subscriptionPayment.findMany({ where: { tenantId: scope.tenantId }, orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } }),
     ]);
-    const plans = await this.catalog.all();
+    const plans = await this.catalog.all([tenant.plan]);
     const ordered = await this.catalog.ordered();
     const plan = plans[tenant.plan];
     return {
@@ -157,7 +157,7 @@ export class SubscriptionService {
     this.assertOwner(scope);
     const payment = await this.prisma.subscriptionPayment.findFirst({ where: { id, tenantId: scope.tenantId }, include: { tenant: { select: { name: true } } } });
     if (!payment) throw notFound('RECEIPT_NOT_FOUND', 'Reçu introuvable.');
-    return toReceiptView(payment, await this.catalog.all());
+    return toReceiptView(payment, await this.catalog.all([payment.plan]));
   }
 
   private assertOwner(scope: Scope): void {

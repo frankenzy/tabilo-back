@@ -1,7 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import type { PlanDefinition as PlanRow, PlanKey } from '@prisma/client';
-import { PLAN_ORDER, type PlanCatalog, type PlanDefinition, type PlanFeature } from '../constants/plans';
+import type { PlanDefinition as PlanRow } from '@prisma/client';
+import type { PlanCatalog, PlanDefinition, PlanFeature, PlanKey } from '../constants/plans';
 import { PrismaService } from '../prisma/prisma.service';
+import { notFound } from '../utils/errors';
 
 /** Spec 051, R9 : une modification atteint toutes les instances dans la minute. */
 const CACHE_MS = 30_000;
@@ -17,7 +18,12 @@ export function toPlanDefinition(row: PlanRow): PlanDefinition {
       staffPerEstablishment: row.maxStaffPerEstablishment,
     },
     features: row.features as PlanFeature[],
+    isTrial: row.isTrial,
   };
+}
+
+export function byPrice<T extends { key: string; monthlyPriceMinor: number }>(plans: T[]): T[] {
+  return [...plans].sort((a, b) => a.monthlyPriceMinor - b.monthlyPriceMinor || a.key.localeCompare(b.key));
 }
 
 /** Spec 051, R1 : toute l'application lit les formules ici, jamais directement en base. */
@@ -27,8 +33,13 @@ export class PlanCatalogService {
 
   constructor(private readonly prisma: PrismaService) {}
 
-  async all(): Promise<PlanCatalog> {
-    if (this.cache && Date.now() - this.cache.loadedAt < CACHE_MS) return this.cache.plans;
+  /**
+   * `needed` : les clés que l'appelant va lire. Une formule créée sur une autre instance manque au cache ;
+   * on relit alors la base une fois plutôt que d'attendre son expiration.
+   */
+  async all(needed: PlanKey[] = []): Promise<PlanCatalog> {
+    const fresh = this.cache && Date.now() - this.cache.loadedAt < CACHE_MS;
+    if (fresh && needed.every((key) => key in this.cache!.plans)) return this.cache!.plans;
     const rows = await this.prisma.planDefinition.findMany();
     const plans = Object.fromEntries(rows.map((row) => [row.key, toPlanDefinition(row)])) as PlanCatalog;
     this.cache = { plans, loadedAt: Date.now() };
@@ -36,13 +47,16 @@ export class PlanCatalogService {
   }
 
   async get(key: PlanKey): Promise<PlanDefinition> {
-    return (await this.all())[key];
+    const plan = (await this.all([key]))[key];
+    if (!plan) throw notFound('PLAN_NOT_FOUND', 'Formule introuvable.');
+    return plan;
   }
 
+  /** Spec 053, R4 : du moins cher au plus cher. */
   async ordered(): Promise<PlanDefinition[]> {
-    const plans = await this.all();
-    return PLAN_ORDER.map((key) => plans[key]);
+    return byPrice(Object.values(await this.all()));
   }
+
 
   /** La plus petite formule qui comprend un module (pour le message « Avec Pro »), `null` si aucune. */
   async smallestWith(feature: PlanFeature): Promise<PlanDefinition | null> {

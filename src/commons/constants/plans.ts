@@ -1,7 +1,11 @@
-import type { PlanKey } from '@prisma/client';
-
 /** Spec 034, R1 : modules réservables à une formule. Le catalogue lui-même est en base (spec 051). */
 export type PlanFeature = 'bundles' | 'promotions' | 'yearly_stats' | 'custom_roles' | 'options' | 'exports' | 'loyalty';
+
+/** Spec 053, R3 : clé tirée du nom à la création (`starter`, `starter-2`). */
+export type PlanKey = string;
+export const PLAN_KEY_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,38}[a-z0-9])?$/;
+/** Spec 053, R8. */
+export const MAX_PLANS = 6;
 
 export interface PlanDefinition {
   key: PlanKey;
@@ -11,11 +15,11 @@ export interface PlanDefinition {
   /** `null` = illimité. */
   limits: { establishments: number | null; tablesPerEstablishment: number | null; staffPerEstablishment: number | null };
   features: PlanFeature[];
+  /** Spec 053, R12 : formule avec laquelle un compte qui s'inscrit démarre son essai. */
+  isTrial: boolean;
 }
 
 export type PlanCatalog = Record<PlanKey, PlanDefinition>;
-
-export const PLAN_ORDER: PlanKey[] = ['essentiel', 'pro', 'premium'];
 
 export const FEATURE_LABELS: Record<PlanFeature, string> = {
   bundles: 'Les formules (packs)',

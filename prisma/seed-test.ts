@@ -211,7 +211,7 @@ async function main(): Promise<void> {
   const photosDir = join(__dirname, 'demo-images');
 
   for (const brand of BRANDS) {
-    const tenant = await prisma.tenant.create({ data: { name: brand.name } });
+    const tenant = await prisma.tenant.create({ data: { name: brand.name, plan: 'pro' } });
     const establishment = await prisma.establishment.create({
       data: { tenantId: tenant.id, name: brand.name, timezone: 'Africa/Abidjan', address: brand.address },
     });
