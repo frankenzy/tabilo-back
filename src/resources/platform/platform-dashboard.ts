@@ -1,8 +1,8 @@
 import { Injectable } from '@nestjs/common';
-import type { AccountState, PaymentMethod, PlanKey } from '@prisma/client';
-import { GRACE_DAYS, PLAN_ORDER, type PlanCatalog, type PlanDefinition } from '../../commons/constants/plans';
+import type { AccountState, PaymentMethod } from '@prisma/client';
+import { GRACE_DAYS, type PlanCatalog, type PlanDefinition, type PlanKey } from '../../commons/constants/plans';
 import { PrismaService } from '../../commons/prisma/prisma.service';
-import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
+import { byPrice, PlanCatalogService } from '../../commons/services/plan-catalog.service';
 
 const DAY_MS = 86_400_000;
 /** Spec 050, Q2 : seuils retenus par le porteur. */
@@ -62,7 +62,7 @@ export class PlatformDashboardService {
       select: { id: true, name: true, plan: true, accountState: true, paidUntil: true, createdAt: true },
     });
     const [plans, revenue, lostThisMonth, conversion, stats, usage, recentActivity] = await Promise.all([
-      this.catalog.all(),
+      this.catalog.all(tenants.map((tenant) => tenant.plan)),
       this.revenue(now),
       this.lostSince(monthStart),
       this.conversion(now),
@@ -72,11 +72,11 @@ export class PlatformDashboardService {
     ]);
 
     const byState: Record<AccountState, number> = { trial: 0, active: 0, past_due: 0, suspended: 0 };
-    const byPlan = Object.fromEntries(PLAN_ORDER.map((key) => [key, 0])) as Record<PlanKey, number>;
+    const byPlan = new Map<PlanKey, number>();
     let mrrMinor = 0;
     for (const tenant of tenants) {
       byState[tenant.accountState] += 1;
-      byPlan[tenant.plan] += 1;
+      byPlan.set(tenant.plan, (byPlan.get(tenant.plan) ?? 0) + 1);
       if (tenant.accountState === 'active' || tenant.accountState === 'past_due') mrrMinor += plans[tenant.plan].monthlyPriceMinor;
     }
 
@@ -85,7 +85,7 @@ export class PlatformDashboardService {
       revenue: { mrrMinor, ...revenue },
       accounts: {
         byState,
-        byPlan: PLAN_ORDER.map((key) => ({ plan: key, name: plans[key].name, count: byPlan[key] })),
+        byPlan: byPrice(Object.values(plans)).map((plan) => ({ plan: plan.key, name: plan.name, count: byPlan.get(plan.key) ?? 0 })),
         newThisMonth: tenants.filter((tenant) => tenant.createdAt >= monthStart).length,
         lostThisMonth,
         conversion,

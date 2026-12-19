@@ -127,8 +127,8 @@ model Tenant {
   id                String       @id @default(uuid()) @db.Uuid
   name              String
   status            TenantStatus @default(active)
-  /// Spec 034 : formule d'abonnement.
-  plan              PlanKey      @default(pro)
+  /// Spec 034 : formule d'abonnement ; spec 053 : clé d'une `PlanDefinition`, que la base empêche de supprimer.
+  plan              String
   /// Spec 035, R1 : essai, actif, en retard, suspendu. Distinct de `status` (blocage technique).
   accountState      AccountState @default(trial)
   /// Spec 035 : échéance (fin d'essai ou fin de la période payée).
@@ -152,18 +152,13 @@ model Tenant {
   users          User[]
   roles          Role[]
   payments       SubscriptionPayment[]
-}
-
-/// Spec 034, R1 : formules d'abonnement (catalogue dans `PlanDefinition`, spec 051).
-enum PlanKey {
-  essentiel
-  pro
-  premium
+  planDefinition PlanDefinition        @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
 }
 
 /// Spec 051 : catalogue des formules, modifiable depuis la console. Limites `null` = illimité.
+/// Spec 053 : les formules se créent depuis la console ; la clé, tirée du nom à la création, ne change plus.
 model PlanDefinition {
-  key                       PlanKey  @id
+  key                       String   @id
   name                      String
   monthlyPriceMinor         Int
   maxEstablishments         Int?
@@ -174,6 +169,14 @@ model PlanDefinition {
   version                   Int      @default(1)
   updatedAt                 DateTime @default(now()) @db.Timestamptz(3)
   updatedById               String?  @db.Uuid
+  /// Spec 053, R12 : une seule formule d'essai à la fois (index unique partiel dans la migration).
+  isTrial                   Boolean  @default(false)
+  createdAt                 DateTime @default(now()) @db.Timestamptz(3)
+  /// `null` pour les trois formules d'origine.
+  createdById               String?  @db.Uuid
+
+  tenants  Tenant[]
+  payments SubscriptionPayment[]
 }
 
 /// Spec 035, R1.
@@ -204,7 +207,7 @@ model SubscriptionPayment {
   method            PaymentMethod
   reference         String?
   months            Int
-  plan              PlanKey
+  plan              String
   periodStart       DateTime      @db.Timestamptz(3)
   periodEnd         DateTime      @db.Timestamptz(3)
   /// Échéance avant ce paiement : rétablie si le paiement est annulé (R5).
@@ -214,7 +217,8 @@ model SubscriptionPayment {
   cancelledAt       DateTime?     @db.Timestamptz(3)
   cancelReason      String?
 
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  planDefinition PlanDefinition @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
 
   @@index([tenantId, createdAt])
 }
@@ -243,14 +247,14 @@ model PlatformAdmin {
 
 /// Spec 036, R7 : session de la console (jeton opaque en cookie HttpOnly, haché en base), 8 heures.
 model PlatformSession {
-  id        String    @id @default(uuid()) @db.Uuid
-  adminId   String    @db.Uuid
-  tokenHash String    @unique
-  expiresAt DateTime  @db.Timestamptz(3)
-  revokedAt DateTime? @db.Timestamptz(3)
+  id         String    @id @default(uuid()) @db.Uuid
+  adminId    String    @db.Uuid
+  tokenHash  String    @unique
+  expiresAt  DateTime  @db.Timestamptz(3)
+  revokedAt  DateTime? @db.Timestamptz(3)
   /// Spec 052, R5 : dernière requête, pour fermer après 30 minutes d'inactivité.
-  lastSeenAt DateTime @default(now()) @db.Timestamptz(3)
-  createdAt DateTime  @default(now()) @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @db.Timestamptz(3)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
 
   admin PlatformAdmin @relation(fields: [adminId], references: [id], onDelete: Cascade)
 }

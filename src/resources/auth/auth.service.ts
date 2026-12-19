@@ -2,9 +2,9 @@ import { effectivePermissions } from '../../commons/constants/permissions';
 import { Inject, Injectable } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
-import type { AccountState, PlanKey } from '@prisma/client';
+import type { AccountState } from '@prisma/client';
 import { LEGAL_VERSION } from '../../commons/constants/legal';
-import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, TRIAL_DAYS, type PlanFeature } from '../../commons/constants/plans';
+import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, TRIAL_DAYS, type PlanFeature, type PlanKey } from '../../commons/constants/plans';
 import { randomUUID } from 'node:crypto';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import type { AccessTokenPayload } from '../../commons/guards/access.guard';
@@ -87,10 +87,11 @@ export class AuthService {
     const passwordHash = await hashPassword(dto.password);
 
     const user = await this.prisma.$transaction(async (tx) => {
-      // Spec 035, R2 : essai de 7 jours en formule Pro.
+      // Spec 035, R2 : essai de 7 jours ; spec 053, R12 : dans la formule d'essai du moment, verrouillée le temps de l'inscription.
+      const [trialPlan] = await tx.$queryRaw<{ key: string }[]>`SELECT key FROM "PlanDefinition" WHERE "isTrial" FOR SHARE`;
       const tenant = await tx.tenant.create({
         data: {
-          name: dto.organizationName, plan: 'pro', accountState: 'trial', paidUntil: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
+          name: dto.organizationName, plan: trialPlan.key, accountState: 'trial', paidUntil: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
           // Spec 041, R2 : version acceptée à l'inscription.
           termsVersion: LEGAL_VERSION, termsAcceptedAt: new Date(),
         },

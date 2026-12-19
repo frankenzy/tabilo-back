@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { ApiProperty } from '@nestjs/swagger';
-import { PlanKey, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { Transform } from 'class-transformer';
 import { ArrayUnique, IsArray, IsIn, IsInt, IsString, Max, MaxLength, Min, MinLength, ValidateIf } from 'class-validator';
-import { FEATURE_LABELS, PLAN_ORDER, type PlanDefinition, type PlanFeature } from '../../commons/constants/plans';
-import { PrismaService } from '../../commons/prisma/prisma.service';
-import { PlanCatalogService, toPlanDefinition } from '../../commons/services/plan-catalog.service';
+import { FEATURE_LABELS, MAX_PLANS, type PlanDefinition, type PlanFeature, type PlanKey } from '../../commons/constants/plans';
+import { PrismaService, type Tx } from '../../commons/prisma/prisma.service';
+import { byPrice, PlanCatalogService, toPlanDefinition } from '../../commons/services/plan-catalog.service';
 import { conflict, notFound, unprocessable } from '../../commons/utils/errors';
 import { limitUsage, type LimitUsage } from './platform-dashboard';
 
@@ -41,8 +41,21 @@ export class PlanValuesDto {
   features: PlanFeature[];
 }
 
+const REASON_RULE = { message: 'Motif : 3 caractères au moins.' };
+
+export class PlanReasonDto {
+  @ApiProperty() @Transform(trim) @IsString() @MinLength(3, REASON_RULE) @MaxLength(200)
+  reason: string;
+}
+
+/** Spec 053 : la clé n'est jamais reçue ; le serveur la tire du nom (R3). */
+export class CreatePlanDto extends PlanValuesDto {
+  @ApiProperty() @Transform(trim) @IsString() @MinLength(3, REASON_RULE) @MaxLength(200)
+  reason: string;
+}
+
 export class UpdatePlanDto extends PlanValuesDto {
-  @ApiProperty() @Transform(trim) @IsString() @MinLength(3, { message: 'Motif : 3 caractères au moins.' }) @MaxLength(200)
+  @ApiProperty() @Transform(trim) @IsString() @MinLength(3, REASON_RULE) @MaxLength(200)
   reason: string;
 
   @ApiProperty({ description: 'Version lue (R11)' }) @IsInt() @Min(1)
@@ -66,25 +79,30 @@ export class PlatformPlansService {
 
   /** P1, CA-051-02 : chaque formule, ses comptes, sa part du revenu mensuel récurrent, sa dernière modification. */
   async list() {
-    const [rows, counts] = await Promise.all([
+    const [rows, counts, everyTenant, everyPayment] = await Promise.all([
       this.prisma.planDefinition.findMany(),
       this.prisma.tenant.groupBy({ by: ['plan', 'accountState'], where: { closedAt: null, erasedAt: null }, _count: { _all: true } }),
+      this.prisma.tenant.groupBy({ by: ['plan'], _count: { _all: true } }),
+      this.prisma.subscriptionPayment.groupBy({ by: ['plan'], _count: { _all: true } }),
     ]);
+    const referenced = new Set([...everyTenant, ...everyPayment].map((group) => group.plan));
     const editors = await this.prisma.platformAdmin.findMany({
-      where: { id: { in: rows.flatMap((row) => (row.updatedById ? [row.updatedById] : [])) } },
+      where: { id: { in: rows.flatMap((row) => [row.updatedById, row.createdById].filter((id): id is string => id !== null)) } },
       select: { id: true, name: true },
     });
     const editorName = new Map(editors.map((admin) => [admin.id, admin.name]));
-    const byKey = new Map(rows.map((row) => [row.key, row]));
-    const plans = PLAN_ORDER.map((key) => {
-      const row = byKey.get(key)!;
-      const mine = counts.filter((count) => count.plan === key);
+    const plans = byPrice(rows).map((row) => {
+      const mine = counts.filter((count) => count.plan === row.key);
       const paying = mine.filter((count) => count.accountState === 'active' || count.accountState === 'past_due').reduce((sum, count) => sum + count._count._all, 0);
       return {
         ...toPlanDefinition(row),
         version: row.version,
         updatedAt: row.version > 1 ? row.updatedAt.toISOString() : null,
         updatedBy: row.updatedById ? (editorName.get(row.updatedById) ?? null) : null,
+        createdAt: row.createdById ? row.createdAt.toISOString() : null,
+        createdBy: row.createdById ? (editorName.get(row.createdById) ?? null) : null,
+        // Spec 053, R7 : comptes fermés et paiements annulés compris, comme le refus de `remove`.
+        deletable: !row.isTrial && !referenced.has(row.key),
         accounts: mine.reduce((sum, count) => sum + count._count._all, 0),
         mrrMinor: paying * row.monthlyPriceMinor,
       };
@@ -119,10 +137,10 @@ export class PlatformPlansService {
   async update(adminId: string, key: PlanKey, dto: UpdatePlanDto) {
     const { reason, version, ...values } = dto;
     await this.prisma.$transaction(async (tx) => {
+      await lockCatalog(tx);
       const before = await tx.planDefinition.findUnique({ where: { key } });
       if (!before) throw notFound('PLAN_NOT_FOUND', 'Formule introuvable.');
-      const homonym = await tx.planDefinition.findFirst({ where: { key: { not: key }, name: { equals: values.name, mode: 'insensitive' } } });
-      if (homonym) throw unprocessable('PLAN_NAME_TAKEN', `Nom : « ${homonym.name} » est déjà le nom d’une autre formule.`);
+      await assertNameFree(tx, values.name, key);
       const updated = await tx.planDefinition.updateMany({
         where: { key, version },
         data: { ...values, version: { increment: 1 }, updatedAt: new Date(), updatedById: adminId },
@@ -131,18 +149,80 @@ export class PlatformPlansService {
         throw conflict('PLAN_VERSION_CONFLICT', 'Cette formule vient d’être modifiée par un autre administrateur. Rechargez-la avant de recommencer.');
       }
       const after = await tx.planDefinition.findUniqueOrThrow({ where: { key } });
-      await tx.platformAuditLog.create({
-        data: {
-          adminId,
-          action: 'platform.plan_definition_updated',
-          reason,
-          before: toPlanDefinition(before) as unknown as Prisma.InputJsonValue,
-          after: toPlanDefinition(after) as unknown as Prisma.InputJsonValue,
-        },
-      });
+      await this.journal(tx, adminId, 'platform.plan_definition_updated', reason, toPlanDefinition(before), toPlanDefinition(after));
     });
     this.catalog.invalidate();
     return this.list();
+  }
+
+  /** Spec 053, P1 : R1 à R3, R8, R10, R11. */
+  async create(adminId: string, dto: CreatePlanDto) {
+    const { reason, ...values } = dto;
+    const base = slugify(values.name);
+    if (!base) throw unprocessable('PLAN_NAME_INVALID', 'Nom : une lettre ou un chiffre au moins.');
+    await this.prisma.$transaction(async (tx) => {
+      await lockCatalog(tx);
+      if ((await tx.planDefinition.count()) >= MAX_PLANS) {
+        throw unprocessable('PLAN_COUNT_LIMIT', `Il y a déjà ${MAX_PLANS} forfaits, le maximum.`);
+      }
+      await assertNameFree(tx, values.name);
+      const taken = new Set((await tx.planDefinition.findMany({ where: { key: { startsWith: base } }, select: { key: true } })).map((row) => row.key));
+      let key = base;
+      for (let suffix = 2; taken.has(key); suffix += 1) key = `${base}-${suffix}`;
+      const created = await tx.planDefinition.create({ data: { key, ...values, createdById: adminId } });
+      await this.journal(tx, adminId, 'platform.plan_definition_created', reason, null, toPlanDefinition(created));
+    });
+    this.catalog.invalidate();
+    return this.list();
+  }
+
+  /** Spec 053, R7 : la base refuse aussi la suppression d'une formule référencée par un compte ou un reçu. */
+  async remove(adminId: string, key: PlanKey, reason: string) {
+    const inUse = () => conflict('PLAN_IN_USE', 'Ce forfait a des comptes ou des paiements : il ne peut pas être supprimé.');
+    await this.prisma.$transaction(async (tx) => {
+      await lockCatalog(tx);
+      const plan = await tx.planDefinition.findUnique({ where: { key } });
+      if (!plan) throw notFound('PLAN_NOT_FOUND', 'Formule introuvable.');
+      if (plan.isTrial) throw conflict('PLAN_IS_TRIAL', 'C’est la formule d’essai : choisissez-en une autre avant de la supprimer.');
+      const [tenants, payments] = await Promise.all([tx.tenant.count({ where: { plan: key } }), tx.subscriptionPayment.count({ where: { plan: key } })]);
+      if (tenants + payments > 0) throw inUse();
+      await tx.planDefinition.delete({ where: { key } });
+      await this.journal(tx, adminId, 'platform.plan_definition_deleted', reason, toPlanDefinition(plan), null);
+    }).catch((error: unknown) => {
+      // Un compte passé dans ce forfait entre le décompte et la suppression : la clé étrangère refuse.
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') throw inUse();
+      throw error;
+    });
+    this.catalog.invalidate();
+    return this.list();
+  }
+
+  /** Spec 053, R12 : les comptes déjà en essai gardent leur formule. */
+  async makeTrial(adminId: string, key: PlanKey, reason: string) {
+    await this.prisma.$transaction(async (tx) => {
+      await lockCatalog(tx);
+      const plan = await tx.planDefinition.findUnique({ where: { key } });
+      if (!plan) throw notFound('PLAN_NOT_FOUND', 'Formule introuvable.');
+      if (plan.isTrial) throw conflict('PLAN_ALREADY_TRIAL', 'C’est déjà la formule d’essai.');
+      const previous = await tx.planDefinition.findFirst({ where: { isTrial: true } });
+      await tx.planDefinition.updateMany({ where: { isTrial: true }, data: { isTrial: false } });
+      await tx.planDefinition.update({ where: { key }, data: { isTrial: true } });
+      await this.journal(tx, adminId, 'platform.trial_plan_changed', reason, { trialPlan: previous?.key ?? null }, { trialPlan: key });
+    });
+    this.catalog.invalidate();
+    return this.list();
+  }
+
+  private journal(tx: Tx, adminId: string, action: string, reason: string, before: object | null, after: object | null) {
+    return tx.platformAuditLog.create({
+      data: {
+        adminId,
+        action,
+        reason,
+        before: (before ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+        after: (after ?? Prisma.JsonNull) as Prisma.InputJsonValue,
+      },
+    });
   }
 
   private async current(key: PlanKey): Promise<PlanDefinition> {
@@ -150,4 +230,25 @@ export class PlatformPlansService {
     if (!row) throw notFound('PLAN_NOT_FOUND', 'Formule introuvable.');
     return toPlanDefinition(row);
   }
+}
+
+/** Spec 053, R3 : « Équipe+ » donne `equipe` ; vide si le nom n'a ni lettre ni chiffre. */
+export function slugify(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 30)
+    .replace(/^-+|-+$/g, '');
+}
+
+/** Spec 053, R11 : création, modification et suppression passent l'une après l'autre. */
+async function lockCatalog(tx: Tx) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('plan_definition', 53))`;
+}
+
+async function assertNameFree(tx: Tx, name: string, exceptKey?: PlanKey) {
+  const homonym = await tx.planDefinition.findFirst({ where: { key: exceptKey ? { not: exceptKey } : undefined, name: { equals: name, mode: 'insensitive' } } });
+  if (homonym) throw unprocessable('PLAN_NAME_TAKEN', `Nom : « ${homonym.name} » est déjà le nom d’une autre formule.`);
 }

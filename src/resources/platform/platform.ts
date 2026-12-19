@@ -1,17 +1,18 @@
 import {
-  Body, CanActivate, Controller, ExecutionContext, Get, HttpCode, Inject, Injectable, Module, Param, ParseEnumPipe, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards,
+  Body, CanActivate, Controller, ExecutionContext, Delete, Get, HttpCode, Inject, Injectable, Module, Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UseGuards,
 } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { PaymentMethod, PlanKey, Prisma } from '@prisma/client';
+import { PaymentMethod, Prisma } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsEnum, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 // Types de `request.cookies` et `reply.setCookie` (plugin enregistré dans app.setup.ts).
 import type {} from '@fastify/cookie';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import { ERASE_DELAY_DEFAULT_DAYS, ERASE_DELAY_MAX_DAYS } from '../../commons/constants/legal';
+import { PLAN_KEY_PATTERN, type PlanKey } from '../../commons/constants/plans';
 import { Public } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
@@ -22,7 +23,7 @@ import { rateLimit } from '../../commons/utils/rate-limit';
 import { hashPassword } from '../auth/auth.service';
 import { addMonths, SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
 import { PlatformDashboardService } from './platform-dashboard';
-import { PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
+import { CreatePlanDto, PlanReasonDto, PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
 
 /** Spec 036, R7 : session de 8 heures, cookie HttpOnly limité aux routes de la plateforme. */
 export const PLATFORM_COOKIE = 'tabilo_pf';
@@ -45,7 +46,7 @@ export class PlatformLoginDto {
 }
 
 export class ChangePlanDto {
-  @ApiProperty({ enum: PlanKey }) @IsEnum(PlanKey)
+  @ApiProperty({ description: 'Clé de la formule (spec 053)' }) @IsString() @Matches(PLAN_KEY_PATTERN, { message: 'Formule inconnue.' })
   plan: PlanKey;
 }
 
@@ -75,7 +76,7 @@ export class RecordPaymentDto {
   @ApiProperty({ enum: [1, 3, 6, 12] }) @IsIn([1, 3, 6, 12])
   months: number;
 
-  @ApiProperty({ enum: PlanKey }) @IsEnum(PlanKey)
+  @ApiProperty({ description: 'Clé de la formule (spec 053)' }) @IsString() @Matches(PLAN_KEY_PATTERN, { message: 'Formule inconnue.' })
   plan: PlanKey;
 }
 
@@ -215,7 +216,7 @@ export class PlatformService {
     });
     const ids = tenants.map((tenant) => tenant.id);
     if (ids.length === 0) return [];
-    const plans = await this.catalog.all();
+    const plans = await this.catalog.all(tenants.map((tenant) => tenant.plan));
     const since = new Date(Date.now() - 30 * 86_400_000);
     const stats = await this.prisma.$queryRaw<{ tenantId: string; establishments: number; tables: number; orders: number; lastActivity: Date | null }[]>`
       SELECT t.id AS "tenantId",
@@ -260,7 +261,7 @@ export class PlatformService {
       }),
       this.prisma.platformAuditLog.findMany({ where: { tenantId: id }, orderBy: { createdAt: 'desc' }, take: 50 }),
       this.listTenants({}).then((list) => list.filter((row) => row.id === id)),
-      this.catalog.all(),
+      this.catalog.all(tenant.payments.map((payment) => payment.plan)),
     ]);
     const admins = new Map(
       (await this.prisma.platformAdmin.findMany({ where: { id: { in: [...new Set(log.map((entry) => entry.adminId))] } }, select: { id: true, name: true } })).map(
@@ -278,6 +279,7 @@ export class PlatformService {
 
   /** R4 : changer la formule (spec 034). */
   async changePlan(adminId: string, tenantId: string, plan: PlanKey) {
+    await this.catalog.get(plan);
     return this.change(adminId, tenantId, 'plan_changed', undefined, async (tx, before) => {
       if (before.plan === plan) throw conflict('SAME_PLAN', 'Le compte a déjà cette formule.');
       await tx.tenant.update({ where: { id: tenantId }, data: { plan } });
@@ -363,6 +365,7 @@ export class PlatformService {
 
   /** Spec 037, R1 à R4 : un paiement prolonge l'échéance et crée un reçu numéroté sans trou. */
   async recordPayment(adminId: string, tenantId: string, dto: RecordPaymentDto) {
+    await this.catalog.get(dto.plan);
     const payment = await this.prisma.$transaction(async (tx) => {
       const [tenant] = await tx.$queryRaw<{ paidUntil: Date; plan: PlanKey; accountState: string }[]>`
         SELECT "paidUntil", plan::text AS plan, "accountState"::text AS "accountState" FROM "Tenant" WHERE id = ${tenantId}::uuid FOR UPDATE`;
@@ -400,7 +403,7 @@ export class PlatformService {
       });
       return created;
     });
-    return toReceiptView(payment, await this.catalog.all());
+    return toReceiptView(payment, await this.catalog.all([payment.plan]));
   }
 
   /** Spec 037, R5 : annuler un paiement saisi par erreur ; le reçu garde son numéro, l'échéance est recalculée. */
@@ -423,7 +426,7 @@ export class PlatformService {
       await this.log(tx, adminId, current.tenantId, 'payment_cancelled', reason, { paidUntil: tenant.paidUntil }, { number: current.number, paidUntil });
       return cancelled;
     });
-    return toReceiptView(payment, await this.catalog.all());
+    return toReceiptView(payment, await this.catalog.all([payment.plan]));
   }
 
   private async change(
@@ -516,14 +519,33 @@ export class PlatformController {
   @Post('plans/:key/preview')
   @HttpCode(200)
   @ApiOperation({ summary: 'Spec 051, R8 : effet d’une modification, sans l’enregistrer' })
-  previewPlan(@Param('key', new ParseEnumPipe(PlanKey)) key: PlanKey, @Body() dto: PlanValuesDto) {
+  previewPlan(@Param('key') key: string, @Body() dto: PlanValuesDto) {
     return this.plans.preview(key, dto);
   }
 
   @Put('plans/:key')
   @ApiOperation({ summary: 'Spec 051 : modifier une formule (motif et version obligatoires)' })
-  updatePlan(@Req() req: FastifyRequest, @Param('key', new ParseEnumPipe(PlanKey)) key: PlanKey, @Body() dto: UpdatePlanDto) {
+  updatePlan(@Req() req: FastifyRequest, @Param('key') key: string, @Body() dto: UpdatePlanDto) {
     return this.plans.update(adminOf(req).id, key, dto);
+  }
+
+  @Post('plans')
+  @ApiOperation({ summary: 'Spec 053 : créer un forfait (motif obligatoire, clé tirée du nom)' })
+  createPlan(@Req() req: FastifyRequest, @Body() dto: CreatePlanDto) {
+    return this.plans.create(adminOf(req).id, dto);
+  }
+
+  @Delete('plans/:key')
+  @ApiOperation({ summary: 'Spec 053, R7 : supprimer un forfait sans compte ni paiement' })
+  deletePlan(@Req() req: FastifyRequest, @Param('key') key: string, @Body() dto: PlanReasonDto) {
+    return this.plans.remove(adminOf(req).id, key, dto.reason);
+  }
+
+  @Post('plans/:key/trial')
+  @HttpCode(200)
+  @ApiOperation({ summary: 'Spec 053, R12 : choisir la formule d’essai des prochaines inscriptions' })
+  makeTrialPlan(@Req() req: FastifyRequest, @Param('key') key: string, @Body() dto: PlanReasonDto) {
+    return this.plans.makeTrial(adminOf(req).id, key, dto.reason);
   }
 
   @Get('tenants')

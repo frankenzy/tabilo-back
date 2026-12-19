@@ -48,7 +48,7 @@ async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwo
     await prisma.tenant.update({ where: { id: previous.id }, data: { name: `${brand.tenant} (archivé)`, status: 'suspended' } });
   }
 
-  const tenant = await prisma.tenant.create({ data: { name: brand.tenant } });
+  const tenant = await prisma.tenant.create({ data: { name: brand.tenant, plan: 'pro' } });
   const establishment = await prisma.establishment.create({
     data: { tenantId: tenant.id, name: brand.establishment, timezone: 'Africa/Abidjan', address: brand.address, requestCooldownSeconds: 5 },
   });
