@@ -19,23 +19,6 @@ const toBoolean = ({ value }: { value: unknown }) => value === true || value ===
 
 export const NOTE_MAX_LENGTH = 280;
 
-export class CreateStaffRequestDto {
-  @ApiProperty() @IsUUID() tableId: string;
-  @ApiProperty() @IsUUID() requestTypeId: string;
-
-  @ApiPropertyOptional({ maxLength: NOTE_MAX_LENGTH })
-  @IsOptional()
-  @Transform(trim)
-  @IsString()
-  @MaxLength(NOTE_MAX_LENGTH)
-  note?: string;
-
-  @ApiPropertyOptional({ description: 'Prendre immédiatement la demande en charge.' })
-  @IsOptional()
-  @IsBoolean()
-  takeIt?: boolean;
-}
-
 export class AssignRequestDto {
   @ApiProperty() @IsUUID() assigneeId: string;
 
