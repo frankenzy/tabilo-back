@@ -11,7 +11,7 @@ import type { AuthUser, Scope } from '../../commons/types';
 import { forbidden, unprocessable } from '../../commons/utils/errors';
 import { decodeImage } from '../menu/menu.service';
 import { MenuImageDto } from '../menu/menu.controller';
-import { BRAND_COLORS, LOGO_MAX_BYTES, WELCOME_MAX } from './branding';
+import { BRAND_COLORS, LOGO_MAX_BYTES, QR_CENTERS, QR_STYLES, WELCOME_MAX } from './branding';
 import { createEstablishmentDefaults } from './defaults';
 
 export const CURRENCIES = ['XOF', 'XAF', 'EUR', 'USD', 'MAD', 'GNF', 'NGN', 'GHS', 'CDF', 'TND', 'DZD', 'CAD', 'CHF', 'GBP'] as const;
@@ -90,13 +90,21 @@ export class UpdateEstablishmentDto extends PartialType(CreateEstablishmentDto) 
   @IsOptional() @Transform(({ value }) => (typeof value === 'string' ? value.trim() || null : value))
   @ValidateIf((_, value) => value !== null) @IsString() @MaxLength(WELCOME_MAX)
   welcomeText?: string | null;
+
+  @ApiPropertyOptional({ enum: QR_STYLES, description: 'Spec 058, R1 : style du QR des tables' })
+  @IsOptional() @IsIn([...QR_STYLES])
+  qrStyle?: string;
+
+  @ApiPropertyOptional({ enum: QR_CENTERS, description: 'Spec 058, R3 : logo ou initiales au centre du QR' })
+  @IsOptional() @IsIn([...QR_CENTERS])
+  qrCenter?: string;
 }
 
 const SELECT = {
   id: true, name: true, timezone: true, currency: true, address: true, phone: true, sessionTtlMinutes: true,
   maxActiveRequestsPerTable: true, maxRequestsPerSession: true, requestCooldownSeconds: true, separateKitchen: true, pairingsEnabled: true,
   zoneLatitude: true, zoneLongitude: true, zoneRadiusM: true, unpaidAlertMinutes: true, serviceMode: true, autoStartOrders: true,
-  logoImageId: true, brandColor: true, welcomeText: true,
+  logoImageId: true, brandColor: true, welcomeText: true, qrStyle: true, qrCenter: true,
 } as const;
 
 @Injectable()

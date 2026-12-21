@@ -1,5 +1,4 @@
 import { Inject, Injectable } from '@nestjs/common';
-import * as QRCode from 'qrcode';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { PlanService } from '../../commons/services/plan.service';
@@ -103,8 +102,6 @@ export interface QrView {
   /** Spec 042, R5 : dernière impression ; null = à imprimer. */
   printedAt: string | null;
   url: string;
-  /** SVG vectoriel. Le PNG est rastérisé par le navigateur : l'encoder ici bloquerait l'API. */
-  svg: string;
   createdAt: string;
 }
 
@@ -404,23 +401,15 @@ export class FloorService {
     });
     const collator = new Intl.Collator('fr', { numeric: true });
     codes.sort((a, b) => collator.compare(a.table.label, b.table.label));
-    return Promise.all(
-      codes.map(async (qr) => {
-        const url = `${this.env.publicWebUrl}/t/${qr.code}`;
-        // Spec 042, R3 : correction d'erreur H, pour rester lisible avec le logo posé au centre.
-        const svg = await QRCode.toString(url, { type: 'svg', errorCorrectionLevel: 'H', margin: 2 });
-        return {
-          tableId: qr.tableId,
-          tableLabel: qr.table.label,
-          areaId: qr.table.area.id,
-          areaName: qr.table.area.name,
-          printedAt: qr.printedAt?.toISOString() ?? null,
-          url,
-          svg,
-          createdAt: qr.createdAt.toISOString(),
-        };
-      }),
-    );
+    return codes.map((qr) => ({
+      tableId: qr.tableId,
+      tableLabel: qr.table.label,
+      areaId: qr.table.area.id,
+      areaName: qr.table.area.name,
+      printedAt: qr.printedAt?.toISOString() ?? null,
+      url: `${this.env.publicWebUrl}/t/${qr.code}`,
+      createdAt: qr.createdAt.toISOString(),
+    }));
   }
 
   /** Spec 042, R5 : marque imprimés les QR actifs des tables données. */

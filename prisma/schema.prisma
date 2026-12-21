@@ -320,6 +320,10 @@ model Establishment {
   brandColor                String      @default("orange")
   /// Spec 031, R6 : mot d'accueil facultatif, 80 caractères au plus.
   welcomeText               String?
+  /// Spec 058, R1 : style du QR des tables, clé de QR_STYLES (establishments/branding.ts).
+  qrStyle                   String      @default("dots")
+  /// Spec 058, R3 : centre du QR, clé de QR_CENTERS.
+  qrCenter                  String      @default("logo")
   createdAt                 DateTime    @default(now()) @db.Timestamptz(3)
   updatedAt                 DateTime    @updatedAt @db.Timestamptz(3)
   archivedAt                DateTime?   @db.Timestamptz(3)

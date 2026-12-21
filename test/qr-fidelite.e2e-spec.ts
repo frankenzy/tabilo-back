@@ -17,9 +17,9 @@ describe('Specs 042 et 043', () => {
     const first = await createTable(t, owner, '1');
     const second = await createTable(t, owner, '2');
     const list = async () =>
-      (await t.http.get(`${owner.base}/qr-codes`).set(owner.auth).expect(200)).body as { tableId: string; areaId: string; printedAt: string | null; svg: string; url: string }[];
+      (await t.http.get(`${owner.base}/qr-codes`).set(owner.auth).expect(200)).body as { tableId: string; areaId: string; printedAt: string | null; url: string }[];
     const before = await list();
-    expect(before.every((qr) => qr.printedAt === null && qr.svg.startsWith('<svg'))).toBe(true);
+    expect(before.every((qr) => qr.printedAt === null && qr.url.includes('/t/'))).toBe(true);
     expect(before.find((qr) => qr.tableId === first.tableId)!.url).toContain(`/t/${first.code}`);
     await t.http.post(`${owner.base}/qr-codes/printed`).set(owner.auth).send({ tableIds: [first.tableId, second.tableId] }).expect(200);
     expect((await list()).every((qr) => qr.printedAt !== null)).toBe(true);
