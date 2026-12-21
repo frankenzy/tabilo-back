@@ -95,7 +95,7 @@ export class UpdateEstablishmentDto extends PartialType(CreateEstablishmentDto) 
   @IsOptional() @IsIn([...QR_STYLES])
   qrStyle?: string;
 
-  @ApiPropertyOptional({ enum: QR_CENTERS, description: 'Spec 058, R3 : logo ou initiales au centre du QR' })
+  @ApiPropertyOptional({ enum: QR_CENTERS, description: 'Spec 058, R3 : numéro de table, logo ou initiales au centre du QR' })
   @IsOptional() @IsIn([...QR_CENTERS])
   qrCenter?: string;
 }

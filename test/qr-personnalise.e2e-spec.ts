@@ -8,16 +8,16 @@ describe('Spec 058 — QR des tables dessinés aux couleurs de l’établissemen
   });
   afterAll(() => t.close());
 
-  it('CA-058-01 — par défaut : style « Points », logo au centre', async () => {
+  it('CA-058-01 — par défaut : style « Points », numéro de table au centre', async () => {
     const owner = await registerTenant(t, 'QR défaut');
     const settings = await t.http.get(owner.base).set(owner.auth).expect(200);
-    expect(settings.body).toMatchObject({ qrStyle: 'dots', qrCenter: 'logo' });
+    expect(settings.body).toMatchObject({ qrStyle: 'dots', qrCenter: 'table' });
   });
 
-  it('CA-058-02, CA-058-03 — le gérant choisit « Arrondi » et « Lettres » ; une valeur hors liste est refusée', async () => {
+  it('CA-058-02, CA-058-03 — le gérant choisit « Bulles » et « Lettres » ; une valeur hors liste est refusée', async () => {
     const owner = await registerTenant(t, 'QR choix');
-    const updated = await t.http.patch(owner.base).set(owner.auth).send({ qrStyle: 'rounded', qrCenter: 'letters' }).expect(200);
-    expect(updated.body).toMatchObject({ qrStyle: 'rounded', qrCenter: 'letters' });
+    const updated = await t.http.patch(owner.base).set(owner.auth).send({ qrStyle: 'bubbles', qrCenter: 'letters' }).expect(200);
+    expect(updated.body).toMatchObject({ qrStyle: 'bubbles', qrCenter: 'letters' });
     await t.http.patch(owner.base).set(owner.auth).send({ qrStyle: 'stars' }).expect(400);
     await t.http.patch(owner.base).set(owner.auth).send({ qrCenter: 'photo' }).expect(400);
   });

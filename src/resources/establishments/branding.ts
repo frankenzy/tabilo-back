@@ -6,8 +6,8 @@
 export const BRAND_COLORS = ['orange', 'bordeaux', 'foret', 'chocolat', 'nuit', 'framboise', 'olive', 'prune'] as const;
 export type BrandColor = (typeof BRAND_COLORS)[number];
 
-export const QR_STYLES = ['dots', 'rounded'] as const;
-export const QR_CENTERS = ['logo', 'letters'] as const;
+export const QR_STYLES = ['dots', 'rounded', 'bubbles'] as const;
+export const QR_CENTERS = ['table', 'logo', 'letters'] as const;
 
 /** Spec 031, R6. */
 export const WELCOME_MAX = 80;
