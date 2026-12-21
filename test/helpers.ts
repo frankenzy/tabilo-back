@@ -29,7 +29,11 @@ export async function startApp(): Promise<TestApp> {
     prisma: app.get(PrismaService),
     outbox: app.get(OutboxService),
     url: `http://127.0.0.1:${port}`,
-    close: () => app.close(),
+    // Les événements encore en vol partent avant l'arrêt : sinon ils restent en attente pour la suite suivante.
+    close: async () => {
+      await app.get(OutboxService).dispatchPending();
+      await app.close();
+    },
   };
 }
 

@@ -24,6 +24,7 @@
     "seed:demo": "ts-node prisma/seed-demo.ts",
     "seed:demo-photos": "ts-node prisma/seed-demo-photos.ts",
     "seed:demo-menu": "ts-node prisma/seed-demo-menu.ts",
+    "demo:vider-activite": "ts-node prisma/vider-activite-demo.ts",
     "seed:test": "ts-node prisma/seed-test.ts",
     "platform:create-admin": "ts-node prisma/create-platform-admin.ts",
     "platform:disable-admin": "ts-node prisma/disable-platform-admin.ts"

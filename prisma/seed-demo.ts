@@ -6,7 +6,7 @@
  * Relancer le script remplace chaque maquis de démonstration par un neuf : ses QR codes changent,
  * ceux déjà imprimés ne marchent plus.
  */
-import { Prisma, PrismaClient, RequestStatus } from '@prisma/client';
+import { PrismaClient } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { randomBytes } from 'node:crypto';
 import { SYSTEM_ROLES } from '../src/commons/constants/permissions';
@@ -15,7 +15,6 @@ import { demoPhoto } from './demo-images';
 
 const prisma = new PrismaClient();
 const pick = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)];
-const between = (min: number, max: number) => min + Math.random() * (max - min);
 
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production') throw new Error('Le jeu de démonstration est interdit en production.');
@@ -55,15 +54,12 @@ async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwo
   const scoped = { tenantId: tenant.id, establishmentId: establishment.id };
 
   const people = brand.people.map((person) => ({ ...person, email: `${person.key}@${brand.domain}` }));
-  const users: { id: string; role: string }[] = [];
   for (const person of people) {
     const user = await prisma.user.create({
       data: { tenantId: tenant.id, email: person.email, firstName: person.firstName, lastName: person.lastName, passwordHash },
     });
     await prisma.membership.create({ data: { ...scoped, userId: user.id, roleId: roles[person.role] } });
-    users.push({ id: user.id, role: person.role });
   }
-  const waiters = users.filter((u) => u.role === 'waiter');
 
   const typeDefs = [
     { label: 'Appeler un serveur', icon: 'bell', slaSeconds: 180, priority: 'normal' as const },
@@ -72,16 +68,14 @@ async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwo
     { label: 'Assistance', icon: 'life-buoy', slaSeconds: 120, priority: 'high' as const },
     { label: 'Autre demande', icon: 'message-circle', slaSeconds: 240, priority: 'normal' as const },
   ];
-  const types: { id: string; slaSeconds: number; priority: 'normal' | 'high' }[] = [];
   for (const [position, def] of typeDefs.entries()) {
-    types.push(await prisma.requestType.create({ data: { ...scoped, ...def, position } }));
+    await prisma.requestType.create({ data: { ...scoped, ...def, position } });
   }
   // Type « Commande » : un seul par établissement, utilisé par la carte (spec 001, R5).
-  const orderType = await prisma.requestType.create({
+  await prisma.requestType.create({
     data: { ...scoped, label: 'Commande', kind: 'order', icon: 'utensils', slaSeconds: 300, position: 100 },
   });
 
-  const menu: { id: string; name: string; priceMinor: number }[] = [];
   const photo = async (name: string) => {
     const data = demoPhoto(name);
     return data ? (await prisma.menuImage.create({ data: { ...scoped, mime: 'image/jpeg', data } })).id : null;
@@ -89,16 +83,11 @@ async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwo
   for (const [position, [name, icon, items]] of brand.menu.entries()) {
     const category = await prisma.menuCategory.create({ data: { ...scoped, name, icon, position, imageId: await photo(name) } });
     for (const [itemPosition, [itemName, description, priceMinor, isAvailable = true]] of items.entries()) {
-      const item = await prisma.menuItem.create({
+      await prisma.menuItem.create({
         data: { ...scoped, categoryId: category.id, name: itemName, description, priceMinor, isAvailable, position: itemPosition, imageId: await photo(itemName) },
       });
-      if (isAvailable) menu.push({ id: item.id, name: itemName, priceMinor });
     }
   }
-  const randomLines = () => {
-    const chosen = [...menu].sort(() => Math.random() - 0.5).slice(0, 1 + Math.floor(Math.random() * 3));
-    return chosen.map((item) => ({ menuItemId: item.id, name: item.name, unitPriceMinor: item.priceMinor, quantity: 1 + Math.floor(Math.random() * 3) }));
-  };
 
   await prisma.escalationRule.createMany({
     data: [
@@ -112,93 +101,13 @@ async function seedBrand(brand: DemoBrand, roles: Record<string, string>, passwo
     ['Terrasse', ['T1', 'T2', 'T3', 'T4', 'T5']],
     ['Étage', ['E1', 'E2', 'E3']],
   ];
-  const tables: { id: string; areaId: string }[] = [];
   for (const [position, [name, labels]] of layout.entries()) {
     const area = await prisma.diningArea.create({ data: { ...scoped, name, position } });
     for (const label of labels) {
       const table = await prisma.diningTable.create({ data: { ...scoped, areaId: area.id, label, seats: pick([2, 4, 4, 6]) } });
       await prisma.qrCode.create({ data: { ...scoped, tableId: table.id, code: randomBytes(18).toString('base64url') } });
-      tables.push({ id: table.id, areaId: area.id });
     }
   }
-
-  async function request(
-    createdAt: Date,
-    status: RequestStatus,
-    options: { acceptAfter?: number; table?: number; type?: number; escalated?: boolean; order?: boolean } = {},
-  ) {
-    const type = options.order ? orderType : types[options.type ?? Math.floor(Math.random() * types.length)];
-    const lines = options.order ? randomLines() : [];
-    const table = options.table !== undefined ? tables[options.table] : pick(tables);
-    const waiter = pick(waiters);
-    const at = (seconds: number) => new Date(createdAt.getTime() + seconds * 1000);
-    const acceptAfter = options.acceptAfter ?? between(25, 330);
-    const startAfter = acceptAfter + between(10, 60);
-    const resolveAfter = startAfter + between(40, 420);
-    const handled = status !== 'pending' && status !== 'cancelled';
-    const events: Prisma.ServiceRequestEventCreateManyInput[] = [];
-    const created = await prisma.serviceRequest.create({
-      data: {
-        ...scoped,
-        tableId: table.id,
-        areaId: table.areaId,
-        requestTypeId: type.id,
-        source: options.order || Math.random() < 0.85 ? 'customer' : 'staff',
-        totalMinor: options.order ? lines.reduce((sum, line) => sum + line.unitPriceMinor * line.quantity, 0) : null,
-        priority: type.priority,
-        status,
-        createdAt,
-        dueAt: at(type.slaSeconds),
-        assigneeId: handled ? waiter.id : null,
-        assignedAt: handled ? at(acceptAfter) : null,
-        acceptedAt: status === 'accepted' || status === 'in_progress' || status === 'resolved' ? at(acceptAfter) : null,
-        startedAt: status === 'in_progress' || status === 'resolved' ? at(startAfter) : null,
-        resolvedAt: status === 'resolved' ? at(resolveAfter) : null,
-        cancelledAt: status === 'cancelled' ? at(between(20, 90)) : null,
-        escalationStatus: options.escalated ? 'escalated' : 'none',
-        escalatedAt: options.escalated ? at(300) : null,
-      },
-    });
-    if (lines.length > 0) {
-      await prisma.serviceRequestItem.createMany({ data: lines.map((line) => ({ ...scoped, requestId: created.id, ...line })) });
-    }
-    const event = (type_: string, seconds: number, from: RequestStatus | null, to: RequestStatus, staff: boolean) =>
-      events.push({ ...scoped, requestId: created.id, type: type_, fromStatus: from, toStatus: to, actorType: staff ? 'staff' : 'customer', actorId: staff ? waiter.id : null, createdAt: at(seconds) });
-    event('request.created', 0, null, 'pending', false);
-    if (status === 'cancelled') event('request.cancelled', 60, 'pending', 'cancelled', false);
-    if (handled) {
-      event('request.assigned', acceptAfter, 'pending', 'assigned', true);
-      if (status !== 'assigned') event('request.accepted', acceptAfter, 'assigned', 'accepted', true);
-      if (status === 'in_progress' || status === 'resolved') event('request.started', startAfter, 'accepted', 'in_progress', true);
-      if (status === 'resolved') event('request.resolved', resolveAfter, 'in_progress', 'resolved', true);
-    }
-    if (options.escalated) {
-      events.push({ ...scoped, requestId: created.id, type: 'request.escalated', actorType: 'system', createdAt: at(300), payload: { rule: 'Non prise en charge après 5 min' } });
-    }
-    await prisma.serviceRequestEvent.createMany({ data: events });
-  }
-
-  const now = Date.now();
-  for (let day = 7; day >= 1; day -= 1) {
-    const count = Math.round(between(14, 30));
-    for (let i = 0; i < count; i += 1) {
-      const midnight = new Date(now - day * 86_400_000);
-      midnight.setUTCHours(0, 0, 0, 0);
-      const hour = Math.random() < 0.45 ? between(12, 14.5) : between(19, 22.5);
-      const createdAt = new Date(midnight.getTime() + hour * 3_600_000);
-      await request(createdAt, Math.random() < 0.07 ? 'cancelled' : 'resolved', { order: Math.random() < 0.4 });
-    }
-  }
-  for (let i = 0; i < 9; i += 1) await request(new Date(now - between(40, 180) * 60_000), 'resolved', { order: i % 3 === 0 });
-  await request(new Date(now - 90_000), 'pending', { table: 3, order: true });
-  await request(new Date(now - 240_000), 'accepted', { table: 11, order: true, acceptAfter: 60 });
-  await request(new Date(now - 35_000), 'pending', { table: 0, type: 1 });
-  await request(new Date(now - 130_000), 'pending', { table: 9, type: 0 });
-  await request(new Date(now - 270_000), 'pending', { table: 4, type: 2 });
-  await request(new Date(now - 420_000), 'pending', { table: 13, type: 3, escalated: true });
-  await request(new Date(now - 200_000), 'accepted', { table: 2, type: 2, acceptAfter: 70 });
-  await request(new Date(now - 360_000), 'in_progress', { table: 10, type: 4, acceptAfter: 95 });
-  await request(new Date(now - 150_000), 'in_progress', { table: 6, type: 1, acceptAfter: 40 });
 
   console.log(`${brand.establishment} : ${people.map((p) => p.email).join(', ')} (mot de passe : celui de DEMO_PASSWORD).`);
 }
