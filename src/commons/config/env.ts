@@ -16,6 +16,7 @@ export interface AppEnv {
   swaggerEnabled: boolean;
   workerEnabled: boolean;
   trustProxyHops: number;
+  apiRelaySecret: string | null;
 }
 
 function required(source: NodeJS.ProcessEnv, key: string): string {
@@ -51,6 +52,10 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   if (jwtAccessSecret.length < 32) {
     throw new Error('JWT_ACCESS_SECRET doit contenir au moins 32 caractères');
   }
+  const apiRelaySecret = source.API_RELAY_SECRET?.trim() || null;
+  if (apiRelaySecret && apiRelaySecret.length < 32) {
+    throw new Error('API_RELAY_SECRET doit contenir au moins 32 caractères');
+  }
   const corsOrigins = required(source, 'CORS_ORIGINS')
     .split(',')
     .map((origin) => origin.trim().replace(/\/$/, ''))
@@ -76,6 +81,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     swaggerEnabled: bool(source, 'SWAGGER_ENABLED', nodeEnv !== 'production'),
     workerEnabled: bool(source, 'WORKER_ENABLED', true),
     trustProxyHops: integer(source, 'TRUST_PROXY_HOPS', 1),
+    apiRelaySecret,
   };
 }
 

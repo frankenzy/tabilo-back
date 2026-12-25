@@ -1,5 +1,6 @@
 import { containsForbiddenCharacters } from './commons/utils/forbidden-characters';
 import { isAllowedOrigin } from './commons/utils/origins';
+import { applyRelayedClientIp } from './commons/utils/relayed-client-ip';
 import fastifyCookie from '@fastify/cookie';
 import helmet from '@fastify/helmet';
 import { ValidationPipe, VersioningType } from '@nestjs/common';
@@ -22,6 +23,7 @@ export async function createApp(): Promise<{ app: NestFastifyApplication; env: A
     bodyLimit: 600 * 1024,
     genReqId: () => randomUUID(),
   });
+  adapter.getInstance().addHook('onRequest', async (request) => applyRelayedClientIp(request.raw.headers, env.apiRelaySecret));
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter, {
     logger: env.nodeEnv === 'test' ? ['error', 'warn'] : ['log', 'warn', 'error'],
   });
