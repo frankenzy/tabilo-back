@@ -31,6 +31,8 @@ services:
       - key: JWT_ACCESS_SECRET
         generateValue: true
       # À saisir dans le tableau de bord Render à la création :
+      - key: API_RELAY_SECRET # même valeur que sur Vercel : l'API lit alors l'adresse réelle du visiteur
+        sync: false
       - key: DATABASE_URL # Neon, chaîne « directe » (sans -pooler) pour prisma migrate
         sync: false
       - key: REDIS_URL # Redis Cloud : redis://default:<mot-de-passe>@<hôte>:<port>
