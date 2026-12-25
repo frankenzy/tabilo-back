@@ -42,7 +42,7 @@ describe('Spec 057 — finance de la plateforme', () => {
   const payment = async (amountMinor: number, method: string) => {
     const owner = await registerTenant(t, unique('Fin'));
     const { tenantId } = await t.prisma.user.findUniqueOrThrow({ where: { id: owner.userId } });
-    const res = await t.http.post(`/api/v1/platform/tenants/${tenantId}/payments`).set('Cookie', cookie).send({ amountMinor, method, months: 1, plan: 'pro' }).expect(201);
+    const res = await t.http.post(`/api/v1/platform/tenants/${tenantId}/payments`).set('Cookie', cookie).send({ listAmountMinor: amountMinor, method, months: 1, plan: 'pro' }).expect(201);
     return { tenantId, paymentId: res.body.id as string };
   };
 

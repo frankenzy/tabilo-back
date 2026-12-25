@@ -1,20 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { Equals, IsEmail, IsOptional, IsString, IsTimeZone, Matches, MaxLength, MinLength } from 'class-validator';
+import { Equals, IsEmail, IsIn, IsOptional, IsString, IsTimeZone, Matches, MaxLength, MinLength } from 'class-validator';
+import { IVORIAN_PHONE, IVORIAN_PHONE_MESSAGE, ivorianPhone } from '../../commons/utils/ivorian-phone';
 
 const trim = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value);
 const email = ({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim().toLowerCase() : value);
 
 export const PASSWORD_MIN_LENGTH = 10;
-
-/** Spec 055, R2 et R3 : saisie ivoirienne tolérante, enregistrée « +225 » suivi de 10 chiffres. */
-const ivorianPhone = ({ value }: { value: unknown }) => {
-  if (typeof value !== 'string') return value;
-  const localDigits = value.replace(/[\s.-]/g, '').replace(/^(\+|00)225/, '');
-  return /^\d{10}$/.test(localDigits) ? `+225${localDigits}` : value;
-};
-const IVORIAN_PHONE = /^\+225\d{10}$/;
-const IVORIAN_PHONE_MESSAGE = 'Numéro ivoirien à 10 chiffres.';
 
 export class RegisterDto {
   @ApiProperty({ description: "Raison sociale ou nom de l'entreprise" })
@@ -47,6 +39,13 @@ export class RegisterDto {
   @ApiProperty({ minLength: PASSWORD_MIN_LENGTH })
   @IsString() @MinLength(PASSWORD_MIN_LENGTH) @MaxLength(128)
   password: string;
+
+  @ApiPropertyOptional({ description: 'Spec 059 : ignoré si le code n’est pas valide' })
+  @IsOptional() @Transform(trim) @IsString() @MaxLength(40)
+  referralCode?: string;
+
+  @ApiPropertyOptional({ enum: ['link', 'typed_code'] }) @IsOptional() @IsIn(['link', 'typed_code'])
+  referralSource?: 'link' | 'typed_code';
 }
 
 export class UpdateProfileDto {

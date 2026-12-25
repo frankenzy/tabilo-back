@@ -1,4 +1,5 @@
-import { accountStateFor, addMonths } from './subscription';
+import { addMonths } from '../../commons/utils/months';
+import { accountStateFor } from './subscription';
 
 /** Specs 035 et 037 : état du compte selon l'échéance, et prolongation en mois. */
 describe('abonnement', () => {

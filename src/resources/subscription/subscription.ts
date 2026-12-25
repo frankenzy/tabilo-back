@@ -22,20 +22,11 @@ export function accountStateFor(paidUntil: Date, now: Date, hasPayment: boolean,
   return 'suspended';
 }
 
-/** Spec 037, R2 : ajoute des mois, sans déborder sur le mois suivant (31 janvier + 1 mois = 28 ou 29 février). */
-export function addMonths(date: Date, months: number): Date {
-  const result = new Date(date);
-  const day = result.getUTCDate();
-  result.setUTCDate(1);
-  result.setUTCMonth(result.getUTCMonth() + months);
-  const last = new Date(Date.UTC(result.getUTCFullYear(), result.getUTCMonth() + 1, 0)).getUTCDate();
-  result.setUTCDate(Math.min(day, last));
-  return result;
-}
-
 export interface ReceiptView {
   id: string;
   number: string;
+  listAmountMinor: number;
+  discountMinor: number;
   amountMinor: number;
   method: PaymentMethod;
   reference: string | null;
@@ -56,6 +47,8 @@ export function toReceiptView(payment: PaymentRow, plans: PlanCatalog): ReceiptV
   return {
     id: payment.id,
     number: payment.number,
+    listAmountMinor: payment.listAmountMinor,
+    discountMinor: payment.discountMinor,
     amountMinor: payment.amountMinor,
     method: payment.method,
     reference: payment.reference,

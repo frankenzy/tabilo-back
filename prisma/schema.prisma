@@ -152,6 +152,7 @@ model Tenant {
   users          User[]
   roles          Role[]
   payments       SubscriptionPayment[]
+  referral       Referral?
   planDefinition PlanDefinition        @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
 }
 
@@ -203,7 +204,10 @@ model SubscriptionPayment {
   tenantId          String        @db.Uuid
   /// Numéro de reçu `AAAA-NNNN`, sans trou par année (R4).
   number            String        @unique
+  /// Spec 059, R9 : montant payé, soit le prix normal moins la réduction de parrainage.
   amountMinor       Int
+  listAmountMinor   Int
+  discountMinor     Int           @default(0)
   method            PaymentMethod
   reference         String?
   months            Int
@@ -217,8 +221,10 @@ model SubscriptionPayment {
   cancelledAt       DateTime?     @db.Timestamptz(3)
   cancelReason      String?
 
-  tenant         Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
-  planDefinition PlanDefinition @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
+  tenant             Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  planDefinition     PlanDefinition @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
+  discountedReferral Referral?
+  commissions        Commission[]
 
   @@index([tenantId, createdAt])
 }
@@ -240,6 +246,8 @@ model PlatformAdmin {
   lastLoginAt      DateTime? @db.Timestamptz(3)
   /// Spec 052, R6 : compte désactivé par `pnpm platform:disable-admin`.
   disabledAt       DateTime? @db.Timestamptz(3)
+  /// Spec 059, R16 : seul compte à valider les versements (index unique partiel dans la migration).
+  isOwner          Boolean   @default(false)
   createdAt        DateTime  @default(now()) @db.Timestamptz(3)
 
   sessions PlatformSession[]
@@ -1169,6 +1177,7 @@ model FinanceEntry {
   transfer   FinanceTransfer?   @relation(fields: [transferId], references: [id], onDelete: Restrict)
   recurring  FinanceRecurring?  @relation(fields: [recurringId], references: [id], onDelete: Restrict)
   attachment FinanceAttachment?
+  payout     Payout?
 
   @@unique([recurringId, recurringMonth])
   @@index([date])
@@ -1230,4 +1239,180 @@ model FinanceOpeningBalance {
   date        DateTime      @db.Date
   updatedById String        @db.Uuid
   updatedAt   DateTime      @default(now()) @db.Timestamptz(3)
+}
+
+/// Spec 059, R1. `pending` et `rejected` servent aux candidatures (spec 060).
+enum InfluencerStatus {
+  pending
+  active
+  suspended
+  rejected
+}
+
+enum ReferralSource {
+  link
+  typed_code
+  admin
+}
+
+enum ReferralStatus {
+  signed_up
+  active
+  ended
+  under_review
+  rejected
+}
+
+enum CommissionKind {
+  earning
+  reversal
+}
+
+enum CommissionStatus {
+  pending
+  approved
+  paid
+  cancelled
+}
+
+enum PayoutStatus {
+  draft
+  approved
+  paid
+  failed
+}
+
+model Influencer {
+  id              String           @id @default(uuid()) @db.Uuid
+  fullName        String
+  displayName     String
+  phone           String           @unique
+  email           String?          @unique
+  socials         String?
+  payoutOperator  PaymentMethod
+  payoutPhone     String
+  payoutName      String
+  /// Spec 059, R19 : les versements sont bloqués 7 jours après ce changement.
+  payoutChangedAt DateTime?        @db.Timestamptz(3)
+  status          InfluencerStatus @default(pending)
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
+
+  codes       ReferralCode[]
+  referrals   Referral[]
+  commissions Commission[]
+  payouts     Payout[]
+}
+
+/// Spec 059, R2 : jamais supprimé ni réattribué.
+model ReferralCode {
+  id                   String    @id @default(uuid()) @db.Uuid
+  influencerId         String    @db.Uuid
+  code                 String    @unique
+  label                String?
+  customRateBps        Int?
+  customDurationMonths Int?
+  isActive             Boolean   @default(true)
+  expiresAt            DateTime? @db.Timestamptz(3)
+  createdAt            DateTime  @default(now()) @db.Timestamptz(3)
+
+  influencer Influencer @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  referrals  Referral[]
+
+  @@index([influencerId])
+}
+
+/// Spec 059, R5 : taux, durée et réduction figés à l'inscription.
+model Referral {
+  id                String         @id @default(uuid()) @db.Uuid
+  tenantId          String         @unique @db.Uuid
+  codeId            String         @db.Uuid
+  influencerId      String         @db.Uuid
+  source            ReferralSource
+  rateBps           Int
+  durationMonths    Int
+  discountRateBps   Int
+  discountPaymentId String?        @unique @db.Uuid
+  firstPaidAt       DateTime?      @db.Timestamptz(3)
+  endsAt            DateTime?      @db.Timestamptz(3)
+  status            ReferralStatus @default(signed_up)
+  reviewReason      String?
+  createdAt         DateTime       @default(now()) @db.Timestamptz(3)
+
+  tenant          Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  code            ReferralCode         @relation(fields: [codeId], references: [id], onDelete: Restrict)
+  influencer      Influencer           @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  discountPayment SubscriptionPayment? @relation(fields: [discountPaymentId], references: [id], onDelete: Restrict)
+  commissions     Commission[]
+
+  @@index([influencerId])
+}
+
+/// Spec 059, R10 et R13 : une ligne versée ne change plus, un remboursement ajoute une déduction.
+model Commission {
+  id              String           @id @default(uuid()) @db.Uuid
+  referralId      String           @db.Uuid
+  influencerId    String           @db.Uuid
+  paymentId       String           @db.Uuid
+  kind            CommissionKind
+  baseAmountMinor Int
+  rateBps         Int
+  /// Négatif pour une déduction.
+  amountMinor     Int
+  status          CommissionStatus @default(pending)
+  availableAt     DateTime         @db.Timestamptz(3)
+  payoutId        String?          @db.Uuid
+  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
+
+  referral   Referral            @relation(fields: [referralId], references: [id], onDelete: Restrict)
+  influencer Influencer          @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  payment    SubscriptionPayment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  payout     Payout?             @relation(fields: [payoutId], references: [id], onDelete: SetNull)
+
+  @@unique([paymentId, kind])
+  @@index([influencerId, status])
+  @@index([status, availableAt])
+}
+
+model Payout {
+  id                 String        @id @default(uuid()) @db.Uuid
+  influencerId       String        @db.Uuid
+  /// `AAAA-MM`.
+  period             String
+  grossMinor         Int
+  withholdingRateBps Int
+  withholdingMinor   Int
+  netMinor           Int
+  operator           PaymentMethod
+  phone              String
+  accountName        String
+  status             PayoutStatus  @default(draft)
+  transactionRef     String?
+  failureReason      String?
+  approvedById       String?       @db.Uuid
+  approvedAt         DateTime?     @db.Timestamptz(3)
+  paidAt             DateTime?     @db.Timestamptz(3)
+  /// Spec 059, R17 : dépense créée dans Finance.
+  financeEntryId     String?       @unique @db.Uuid
+  createdAt          DateTime      @default(now()) @db.Timestamptz(3)
+
+  influencer   Influencer    @relation(fields: [influencerId], references: [id], onDelete: Restrict)
+  financeEntry FinanceEntry? @relation(fields: [financeEntryId], references: [id], onDelete: Restrict)
+  commissions  Commission[]
+
+  @@unique([influencerId, period])
+}
+
+/// Spec 059, R18 : une seule ligne, créée par la migration.
+model ReferralSettings {
+  id                 Int      @id @default(1)
+  rateBps            Int      @default(2000)
+  durationMonths     Int      @default(12)
+  discountRateBps    Int      @default(1000)
+  withholdingRateBps Int      @default(200)
+  linkMemoryDays     Int      @default(30)
+  holdDays           Int      @default(14)
+  minPayoutMinor     Int      @default(5000)
+  updatedById        String?  @db.Uuid
+  updatedAt          DateTime @default(now()) @db.Timestamptz(3)
 }

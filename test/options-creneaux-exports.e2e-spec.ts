@@ -235,7 +235,7 @@ describe('Specs 038 à 041', () => {
     await t.http.post(`/api/v1/guest/receipts/${receiptId}/link`).set(guest.headers).send({}).expect(200);
     const tenant = await t.prisma.tenant.findFirstOrThrow({ where: { users: { some: { id: owner.userId } } } });
     const platform = (path: string, body: object) => t.http.post(`/api/v1/platform${path}`).set('Cookie', cookie).send(body);
-    await platform(`/tenants/${tenant.id}/payments`, { amountMinor: 35000, method: 'wave', reference: 'TX-9', months: 1, plan: 'pro' }).expect(201);
+    await platform(`/tenants/${tenant.id}/payments`, { listAmountMinor: 35000, method: 'wave', reference: 'TX-9', months: 1, plan: 'pro' }).expect(201);
     expect((await platform(`/tenants/${tenant.id}/close`, { confirmName: 'Autre nom', reason: 'Demande du client' }).expect(422)).body.code).toBe('CONFIRM_NAME_MISMATCH');
     await platform(`/tenants/${tenant.id}/close`, { confirmName: tenant.name, reason: 'Demande du client' }).expect(200);
     await t.http.post('/api/v1/auth/login').send({ email: owner.email, password: 'Motdepasse-solide-1' }).expect((res) => expect(res.status).toBeGreaterThanOrEqual(400));

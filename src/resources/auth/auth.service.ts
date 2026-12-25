@@ -16,6 +16,7 @@ import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, unauthorized, unprocessable } from '../../commons/utils/errors';
 import { assertStrongPassword } from '../../commons/utils/password-strength';
 import { createEstablishmentDefaults } from '../establishments/defaults';
+import { ReferralsService } from '../referrals/referrals';
 import { ChangePasswordDto, LoginDto, RegisterDto, UpdateProfileDto } from './dto';
 
 const MAX_FAILED_LOGINS = 5;
@@ -76,6 +77,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly audit: AuditService,
     private readonly catalog: PlanCatalogService,
+    private readonly referrals: ReferralsService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -115,6 +117,11 @@ export class AuthService {
       });
       const scoped = { tenantId: tenant.id, establishmentId: establishment.id };
       await createEstablishmentDefaults(tx, scoped);
+      if (dto.referralCode) {
+        await this.referrals.attachAtSignup(tx, {
+          tenantId: tenant.id, phone: dto.phone, email: dto.email, code: dto.referralCode, source: dto.referralSource ?? 'typed_code',
+        });
+      }
       await this.audit.record(
         { action: 'tenant.registered', ...scoped, actorId: created.id, entityType: 'Tenant', entityId: tenant.id, ip: client.ip },
         tx,

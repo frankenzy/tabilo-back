@@ -10,6 +10,7 @@ import { closeBillRequests } from '../resources/service-requests/bill';
 import { raiseUnpaidAlerts, UnpaidAlertsService } from '../resources/unpaid-alerts/unpaid-alerts';
 import { SubscriptionService } from '../resources/subscription/subscription';
 import { PrivacyService } from '../resources/privacy/privacy';
+import { ReferralsService } from '../resources/referrals/referrals';
 
 const QUEUE = 'tabilo-escalation';
 
@@ -45,6 +46,7 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
     private readonly unpaidAlerts: UnpaidAlertsService,
     private readonly subscriptions: SubscriptionService,
     private readonly privacy: PrivacyService,
+    private readonly referrals: ReferralsService,
   ) {}
 
   onModuleInit(): void {
@@ -180,6 +182,13 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
   async sweepAccounts(): Promise<void> {
     if (this.skip()) return;
     await this.guard('abonnements', () => this.subscriptions.sweep());
+  }
+
+  /** Spec 059, R12 : commissions validées après le délai, parrainages arrivés à leur terme. */
+  @Interval(3_600_000)
+  async sweepReferrals(): Promise<void> {
+    if (this.skip()) return;
+    await this.guard('parrainages', () => this.referrals.sweep());
   }
 
   /** Spec 041, R4 et R6 : effacement des comptes fermés arrivés à terme, purge des données personnelles inutiles. */

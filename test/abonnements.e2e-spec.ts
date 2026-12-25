@@ -233,7 +233,7 @@ describe('Specs 034 à 037 — abonnements', () => {
     const owner = await registerTenant(t, 'Paiement');
     const id = (await tenantOf(owner)).id;
     await t.prisma.tenant.update({ where: { id }, data: { accountState: 'suspended', paidUntil: new Date(Date.now() - 20 * DAY) } });
-    const receipt = (await platform('post', `/tenants/${id}/payments`).send({ amountMinor: 35000, method: 'wave', reference: 'TX-1', months: 1, plan: 'pro' }).expect(201)).body;
+    const receipt = (await platform('post', `/tenants/${id}/payments`).send({ listAmountMinor: 35000, method: 'wave', reference: 'TX-1', months: 1, plan: 'pro' }).expect(201)).body;
     expect(receipt.number).toMatch(/^\d{4}-\d{4}$/);
     const tenant = await tenantOf(owner);
     expect(tenant.accountState).toBe('active');
@@ -243,14 +243,14 @@ describe('Specs 034 à 037 — abonnements', () => {
     expect(days).toBeLessThan(32);
     await t.http.get(`${owner.base}/menu`).set(owner.auth).expect(200);
     const page = (await t.http.get(`${owner.base}/subscription`).set(owner.auth).expect(200)).body;
-    expect(page.payments[0]).toMatchObject({ number: receipt.number, amountMinor: 35000, method: 'wave' });
+    expect(page.payments[0]).toMatchObject({ number: receipt.number, listAmountMinor: 35000, method: 'wave' });
     await t.http.get(`${owner.base}/subscription/receipts/${receipt.id}`).set(owner.auth).expect(200);
   });
 
   it('CA-037-03 — deux paiements simultanés, numéros consécutifs', async () => {
     const owner = await registerTenant(t, 'Numéros');
     const id = (await tenantOf(owner)).id;
-    const pay = () => platform('post', `/tenants/${id}/payments`).send({ amountMinor: 15000, method: 'cash', months: 1, plan: 'essentiel' });
+    const pay = () => platform('post', `/tenants/${id}/payments`).send({ listAmountMinor: 15000, method: 'cash', months: 1, plan: 'essentiel' });
     const [a, b] = await Promise.all([pay(), pay()]);
     expect(a.status).toBe(201);
     expect(b.status).toBe(201);
@@ -262,7 +262,7 @@ describe('Specs 034 à 037 — abonnements', () => {
     const owner = await registerTenant(t, 'Annulation');
     const id = (await tenantOf(owner)).id;
     const before = (await tenantOf(owner)).paidUntil.toISOString();
-    const receipt = (await platform('post', `/tenants/${id}/payments`).send({ amountMinor: 35000, method: 'orange_money', months: 3, plan: 'pro' }).expect(201)).body;
+    const receipt = (await platform('post', `/tenants/${id}/payments`).send({ listAmountMinor: 35000, method: 'orange_money', months: 3, plan: 'pro' }).expect(201)).body;
     await platform('post', `/payments/${receipt.id}/cancel`).send({}).expect(400);
     const cancelled = (await platform('post', `/payments/${receipt.id}/cancel`).send({ reason: 'Saisie en double' }).expect(200)).body;
     expect(cancelled).toMatchObject({ number: receipt.number, cancelReason: 'Saisie en double' });
@@ -273,7 +273,7 @@ describe('Specs 034 à 037 — abonnements', () => {
   it('CA-037-05 — reçus : propriétaire seulement, jamais ceux d’un autre compte', async () => {
     const owner = await registerTenant(t, 'Reçus');
     const other = await registerTenant(t, 'Reçus voisin');
-    const receipt = (await platform('post', `/tenants/${(await tenantOf(other)).id}/payments`).send({ amountMinor: 15000, method: 'cash', months: 1, plan: 'essentiel' }).expect(201)).body;
+    const receipt = (await platform('post', `/tenants/${(await tenantOf(other)).id}/payments`).send({ listAmountMinor: 15000, method: 'cash', months: 1, plan: 'essentiel' }).expect(201)).body;
     await t.http.get(`${owner.base}/subscription/receipts/${receipt.id}`).set(owner.auth).expect(404);
     const manager = await addStaff(t, other, 'manager');
     await t.http.get(`${manager.base}/subscription/receipts/${receipt.id}`).set(manager.auth).expect(403);
@@ -283,9 +283,9 @@ describe('Specs 034 à 037 — abonnements', () => {
     const owner = await registerTenant(t, 'Invalide');
     const id = (await tenantOf(owner)).id;
     for (const body of [
-      { amountMinor: 0, method: 'cash', months: 1, plan: 'pro' },
-      { amountMinor: 1500.5, method: 'cash', months: 1, plan: 'pro' },
-      { amountMinor: 35000, method: 'cash', months: 2, plan: 'pro' },
+      { listAmountMinor: 0, method: 'cash', months: 1, plan: 'pro' },
+      { listAmountMinor: 1500.5, method: 'cash', months: 1, plan: 'pro' },
+      { listAmountMinor: 35000, method: 'cash', months: 2, plan: 'pro' },
     ]) {
       await platform('post', `/tenants/${id}/payments`).send(body).expect(400);
     }

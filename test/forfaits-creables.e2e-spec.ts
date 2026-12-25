@@ -107,7 +107,7 @@ describe('Spec 053 — créer un forfait', () => {
     const owner = await registerTenant(t, 'Maquis Starter');
     const tenant = await tenantOf(owner.userId);
     await t.http.post(api(`/tenants/${tenant.id}/plan`)).set('Cookie', cookie).send({ plan: 'starter' }).expect(200);
-    const receipt = await t.http.post(api(`/tenants/${tenant.id}/payments`)).set('Cookie', cookie).send({ amountMinor: 10_000, method: 'wave', months: 1, plan: 'starter' }).expect(201);
+    const receipt = await t.http.post(api(`/tenants/${tenant.id}/payments`)).set('Cookie', cookie).send({ listAmountMinor: 10_000, method: 'wave', months: 1, plan: 'starter' }).expect(201);
     expect(receipt.body.planName).toBe('Starter');
     await createTable(t, owner);
     await createTable(t, owner);
