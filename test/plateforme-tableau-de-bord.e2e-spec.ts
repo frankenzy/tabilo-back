@@ -48,7 +48,7 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
     return id;
   };
   const pay = (tenantId: string, amountMinor: number, method = 'wave') =>
-    platform('post', `/tenants/${tenantId}/payments`).send({ amountMinor, method, months: 1, plan: 'pro' }).expect(201);
+    platform('post', `/tenants/${tenantId}/payments`).send({ listAmountMinor: amountMinor, method, months: 1, plan: 'pro' }).expect(201);
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
   async function placeOrder(owner: Account): Promise<string> {

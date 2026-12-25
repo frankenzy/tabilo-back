@@ -4,15 +4,22 @@ import type { FastifyRequest } from 'fastify';
 import type {} from '@fastify/cookie';
 import { PrismaService } from '../../commons/prisma/prisma.service';
 import { hashToken } from '../../commons/utils/crypto';
-import { notFound } from '../../commons/utils/errors';
+import { forbidden, notFound } from '../../commons/utils/errors';
 
 /** Spec 036, R7 : cookie HttpOnly limité aux routes de la plateforme. */
 export const PLATFORM_COOKIE = 'tabilo_pf';
 /** Spec 052, R5. */
 const IDLE_MS = 30 * 60_000;
 
+interface AdminIdentity {
+  id: string;
+  name: string;
+  email: string;
+  isOwner: boolean;
+}
+
 interface PlatformRequest extends FastifyRequest {
-  platformAdmin?: { id: string; name: string; email: string };
+  platformAdmin?: AdminIdentity;
 }
 
 /**
@@ -29,7 +36,7 @@ export class PlatformGuard implements CanActivate {
     const session = token
       ? await this.prisma.platformSession.findUnique({
           where: { tokenHash: hashToken(token) },
-          include: { admin: { select: { id: true, name: true, email: true, disabledAt: true } } },
+          include: { admin: { select: { id: true, name: true, email: true, disabledAt: true, isOwner: true } } },
         })
       : null;
     const now = Date.now();
@@ -41,13 +48,20 @@ export class PlatformGuard implements CanActivate {
     if (now - session.lastSeenAt.getTime() > 60_000) {
       await this.prisma.platformSession.update({ where: { id: session.id }, data: { lastSeenAt: new Date(now) } });
     }
-    request.platformAdmin = { id: session.admin.id, name: session.admin.name, email: session.admin.email };
+    request.platformAdmin = { id: session.admin.id, name: session.admin.name, email: session.admin.email, isOwner: session.admin.isOwner };
     return true;
   }
 }
 
-export function adminOf(request: FastifyRequest): { id: string; name: string; email: string } {
+export function adminOf(request: FastifyRequest): AdminIdentity {
   const admin = (request as PlatformRequest).platformAdmin;
   if (!admin) throw new Error('PlatformGuard absent');
+  return admin;
+}
+
+/** Spec 059, R16 : validation des versements et réglages, réservés au compte propriétaire de TABILO. */
+export function ownerOf(request: FastifyRequest): AdminIdentity {
+  const admin = adminOf(request);
+  if (!admin.isOwner) throw forbidden('PLATFORM_OWNER_ONLY', 'Réservé au compte propriétaire de TABILO.');
   return admin;
 }

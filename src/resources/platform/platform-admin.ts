@@ -28,3 +28,15 @@ export async function createPlatformAdmin(prisma: PrismaService | Tx, email: str
   const admin = await prisma.platformAdmin.create({ data: { email: email.trim().toLowerCase(), name, passwordHash } });
   return admin.id;
 }
+
+/** Spec 059, R16 : un seul compte propriétaire ; en désigner un autre retire le précédent. Rend `false` si le compte est inconnu ou désactivé. */
+export async function setPlatformOwner(prisma: PrismaService, email: string): Promise<boolean> {
+  const admin = await prisma.platformAdmin.findUnique({ where: { email: email.trim().toLowerCase() } });
+  if (!admin || admin.disabledAt) return false;
+  await prisma.$transaction([
+    prisma.platformAdmin.updateMany({ where: { isOwner: true }, data: { isOwner: false } }),
+    prisma.platformAdmin.update({ where: { id: admin.id }, data: { isOwner: true } }),
+    prisma.platformAuditLog.create({ data: { adminId: admin.id, action: 'platform.owner_set' } }),
+  ]);
+  return true;
+}

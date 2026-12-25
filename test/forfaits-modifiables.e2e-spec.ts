@@ -151,7 +151,7 @@ describe('Spec 051 — forfaits modifiables', () => {
     const owner = await registerTenant(t, 'Forfait prix');
     const tenantId = (await t.prisma.tenant.findFirstOrThrow({ where: { users: { some: { id: owner.userId } } } })).id;
     const receipt = (await t.http.post(`/api/v1/platform/tenants/${tenantId}/payments`).set('Cookie', cookie)
-      .send({ amountMinor: 35_000, method: 'wave', months: 1, plan: 'pro' }).expect(201)).body as { id: string };
+      .send({ listAmountMinor: 35_000, method: 'wave', months: 1, plan: 'pro' }).expect(201)).body as { id: string };
     await update('pro', { monthlyPriceMinor: 40_000 });
     expect((await t.prisma.subscriptionPayment.findUniqueOrThrow({ where: { id: receipt.id } })).amountMinor).toBe(35_000);
     expect((await plan('pro')).monthlyPriceMinor).toBe(40_000);

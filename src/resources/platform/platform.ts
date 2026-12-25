@@ -19,12 +19,15 @@ import { AuditService } from '../../commons/services/audit.service';
 import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, notFound, unauthorized, unprocessable } from '../../commons/utils/errors';
+import { addMonths } from '../../commons/utils/months';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import { hashPassword } from '../auth/auth.service';
-import { addMonths, SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
+import { canDiscount, ReferralsModule, ReferralsService } from '../referrals/referrals';
+import { SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
 import { PlatformDashboardService } from './platform-dashboard';
 import { PlatformFinanceController, PlatformFinanceService } from './platform-finance';
 import { adminOf, PLATFORM_COOKIE, PlatformGuard } from './platform-guard';
+import { PlatformReferralsController, PlatformReferralsService } from './platform-referrals';
 import { CreatePlanDto, PlanReasonDto, PlanValuesDto, PlatformPlansService, UpdatePlanDto } from './platform-plans';
 
 /** Spec 036, R7 : session de 8 heures, cookie HttpOnly limité aux routes de la plateforme. */
@@ -63,8 +66,8 @@ export class ReasonDto {
 }
 
 export class RecordPaymentDto {
-  @ApiProperty({ description: 'Montant en F CFA, entier' }) @IsInt() @Min(1) @Max(100_000_000)
-  amountMinor: number;
+  @ApiProperty({ description: 'Prix normal en F CFA, entier ; la réduction de parrainage en est déduite (spec 059)' }) @IsInt() @Min(1) @Max(100_000_000)
+  listAmountMinor: number;
 
   @ApiProperty({ enum: PaymentMethod }) @IsEnum(PaymentMethod)
   method: PaymentMethod;
@@ -110,6 +113,7 @@ export class PlatformService {
     private readonly audit: AuditService,
     private readonly subscriptions: SubscriptionService,
     private readonly catalog: PlanCatalogService,
+    private readonly referrals: ReferralsService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -209,6 +213,7 @@ export class PlatformService {
         id: true, name: true, plan: true, accountState: true, paidUntil: true, manuallySuspended: true, createdAt: true,
         establishments: { where: { archivedAt: null }, select: { id: true, name: true, phone: true, address: true } },
         payments: { orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } },
+        referral: { select: { status: true, discountRateBps: true, discountPaymentId: true, code: { select: { code: true } }, influencer: { select: { displayName: true } } } },
       },
     });
     if (!tenant) throw notFound('TENANT_NOT_FOUND', 'Compte introuvable.');
@@ -231,6 +236,12 @@ export class PlatformService {
       establishmentsList: tenant.establishments,
       owners,
       payments: tenant.payments.map((payment) => toReceiptView(payment, plans)),
+      referral: tenant.referral && {
+        code: tenant.referral.code.code,
+        influencerName: tenant.referral.influencer.displayName,
+        status: tenant.referral.status,
+        nextDiscountRateBps: canDiscount(tenant.referral) ? tenant.referral.discountRateBps : 0,
+      },
       log: log.map((entry) => ({ ...entry, adminName: admins.get(entry.adminId) ?? null, createdAt: entry.createdAt.toISOString() })),
     };
   }
@@ -337,11 +348,14 @@ export class PlatformService {
         INSERT INTO "ReceiptCounter" ("year", "last") VALUES (${year}, 1)
         ON CONFLICT ("year") DO UPDATE SET "last" = "ReceiptCounter"."last" + 1
         RETURNING "last"`;
+      const discountMinor = await this.referrals.discountFor(tx, tenantId, dto.listAmountMinor);
       const created = await tx.subscriptionPayment.create({
         data: {
           tenantId,
           number: `${year}-${String(counter.last).padStart(4, '0')}`,
-          amountMinor: dto.amountMinor,
+          listAmountMinor: dto.listAmountMinor,
+          discountMinor,
+          amountMinor: dto.listAmountMinor - discountMinor,
           method: dto.method,
           reference: dto.reference || null,
           months: dto.months,
@@ -353,11 +367,12 @@ export class PlatformService {
         },
         include: { tenant: { select: { name: true } } },
       });
+      await this.referrals.onPaymentRecorded(tx, created);
       // R2 et R3 : nouvelle échéance, formule payée, compte actif (une suspension de l'éditeur est levée par le paiement).
       await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: end, plan: dto.plan, manuallySuspended: false } });
       await this.subscriptions.refreshState(tx, tenantId, now, 'payment');
       await this.log(tx, adminId, tenantId, 'payment_recorded', undefined, { paidUntil: tenant.paidUntil, plan: tenant.plan }, {
-        number: created.number, amountMinor: created.amountMinor, method: created.method, months: created.months, paidUntil: end, plan: dto.plan,
+        number: created.number, amountMinor: created.amountMinor, discountMinor, method: created.method, months: created.months, paidUntil: end, plan: dto.plan,
       });
       return created;
     });
@@ -379,6 +394,7 @@ export class PlatformService {
         data: { cancelledAt: new Date(), cancelReason: reason },
         include: { tenant: { select: { name: true } } },
       });
+      await this.referrals.onPaymentCancelled(tx, cancelled);
       await tx.tenant.update({ where: { id: current.tenantId }, data: { paidUntil } });
       await this.subscriptions.refreshState(tx, current.tenantId, new Date(), 'payment_cancelled');
       await this.log(tx, adminId, current.tenantId, 'payment_cancelled', reason, { paidUntil: tenant.paidUntil }, { number: current.number, paidUntil });
@@ -578,11 +594,11 @@ export class PlatformController {
 }
 
 @Module({
-  imports: [SubscriptionModule],
-  controllers: [PlatformAuthController, PlatformController, PlatformFinanceController],
-  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService, PlatformFinanceService],
+  imports: [SubscriptionModule, ReferralsModule],
+  controllers: [PlatformAuthController, PlatformController, PlatformFinanceController, PlatformReferralsController],
+  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService, PlatformFinanceService, PlatformReferralsService],
 })
 export class PlatformModule {}
 
-export { createPlatformAdmin, PLATFORM_PASSWORD_MIN } from './platform-admin';
+export { createPlatformAdmin, PLATFORM_PASSWORD_MIN, setPlatformOwner } from './platform-admin';
 export { PLATFORM_COOKIE } from './platform-guard';

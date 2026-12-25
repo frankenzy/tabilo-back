@@ -146,6 +146,7 @@ export class PrivacyService {
     await tx.$executeRaw`DELETE FROM "MenuImage" WHERE "tenantId" = ${tenantId}::uuid`;
     await tx.$executeRaw`DELETE FROM "AuditLog" WHERE "tenantId" = ${tenantId}::uuid`;
     await tx.subscriptionPayment.updateMany({ where: { tenantId }, data: { reference: null } });
+    await tx.referral.updateMany({ where: { tenantId }, data: { reviewReason: null } });
     await tx.tenant.update({ where: { id: tenantId }, data: { name: 'Compte supprimé', erasedAt: now, closeReason: null } });
   }
 

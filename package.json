@@ -27,7 +27,8 @@
     "demo:vider-activite": "ts-node prisma/vider-activite-demo.ts",
     "seed:test": "ts-node prisma/seed-test.ts",
     "platform:create-admin": "ts-node prisma/create-platform-admin.ts",
-    "platform:disable-admin": "ts-node prisma/disable-platform-admin.ts"
+    "platform:disable-admin": "ts-node prisma/disable-platform-admin.ts",
+    "platform:set-owner": "ts-node prisma/set-platform-owner.ts"
   },
   "jest": {
     "moduleFileExtensions": [
