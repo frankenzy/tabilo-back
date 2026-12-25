@@ -653,10 +653,12 @@ export class PlatformFinanceService {
     const openings = new Map((await this.prisma.financeOpeningBalance.findMany()).map((row) => [row.account, row]));
     const startOf = (account: PaymentMethod) => openings.get(account)?.date ?? fromDay(DEFAULT_OPENING_DATE);
     const earliest = new Date(Math.min(...ACCOUNTS.map((account) => startOf(account).getTime())));
+    // Les dépenses et virements n'ont pas d'heure : la journée entamée compte en entier.
+    const untilDay = new Date(Math.ceil(until.getTime() / DAY_MS) * DAY_MS);
     const [payments, entries, transfers] = await Promise.all([
       this.prisma.subscriptionPayment.findMany({ where: { cancelledAt: null, createdAt: { gte: earliest, lt: until } }, select: { method: true, amountMinor: true, createdAt: true } }),
-      this.prisma.financeEntry.findMany({ where: { cancelledAt: null, date: { gte: earliest, lt: until } }, select: { kind: true, account: true, amountMinor: true, date: true } }),
-      this.prisma.financeTransfer.findMany({ where: { cancelledAt: null, date: { gte: earliest, lt: until } }, select: { fromAccount: true, toAccount: true, amountMinor: true, date: true } }),
+      this.prisma.financeEntry.findMany({ where: { cancelledAt: null, date: { gte: earliest, lt: untilDay } }, select: { kind: true, account: true, amountMinor: true, date: true } }),
+      this.prisma.financeTransfer.findMany({ where: { cancelledAt: null, date: { gte: earliest, lt: untilDay } }, select: { fromAccount: true, toAccount: true, amountMinor: true, date: true } }),
     ]);
     const balance = new Map(ACCOUNTS.map((account) => [account, openings.get(account)?.amountMinor ?? 0]));
     const add = (account: PaymentMethod, date: Date, amountMinor: number) => {

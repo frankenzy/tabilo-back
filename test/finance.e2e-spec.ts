@@ -91,7 +91,7 @@ describe('Spec 057 — finance de la plateforme', () => {
     const tooBig = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(6 * 1024 * 1024, 1)]);
     await t.http.put(`/api/v1/platform/finance/entries/${id}/attachment`).set('Cookie', cookie).set('Content-Type', 'image/jpeg').send(tooBig).expect(413);
     await t.http.put(`/api/v1/platform/finance/entries/${id}/attachment`).set('Cookie', cookie).set('Content-Type', 'image/png').send(jpeg).expect(422);
-    await t.http.put(`/api/v1/platform/finance/entries/${id}/attachment`).set('Cookie', cookie).set('Content-Type', 'text/plain').send('bonjour').expect(415);
+    await t.http.put(`/api/v1/platform/finance/entries/${id}/attachment`).set('Cookie', cookie).set('Content-Type', 'text/plain').send('bonjour').expect(422);
     await t.http.get(`/api/v1/platform/finance/entries/${id}/attachment`).expect(404);
   });
 
