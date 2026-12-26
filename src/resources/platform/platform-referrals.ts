@@ -2,8 +2,8 @@ import { Body, Controller, Get, HttpCode, Injectable, Param, ParseUUIDPipe, Post
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { PaymentMethod, Prisma, ReferralStatus } from '@prisma/client';
-import { Transform } from 'class-transformer';
-import { IsBoolean, IsDateString, IsEmail, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { IsBoolean, IsDateString, IsDefined, IsEmail, IsEnum, IsIn, IsInt, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 import type { FastifyRequest } from 'fastify';
 import { Public } from '../../commons/decorators';
 import { PrismaService } from '../../commons/prisma/prisma.service';
@@ -72,6 +72,11 @@ export class CreateCodeDto {
 
   @ApiPropertyOptional() @IsOptional() @IsDateString()
   expiresAt?: string;
+}
+
+export class CreateInfluencerDto extends InfluencerDto {
+  @ApiProperty({ type: CreateCodeDto }) @IsDefined({ message: 'Code requis.' }) @ValidateNested() @Type(() => CreateCodeDto)
+  firstCode: CreateCodeDto;
 }
 
 export class CodeActiveDto {
@@ -171,11 +176,13 @@ export class PlatformReferralsService {
     });
   }
 
-  async createInfluencer(adminId: string, dto: InfluencerDto) {
+  /** R22 : fiche et premier code ensemble, ou rien. */
+  async createInfluencer(adminId: string, { firstCode, ...profile }: CreateInfluencerDto) {
     await this.rejectDuplicates(() =>
       this.prisma.$transaction(async (tx) => {
-        const created = await tx.influencer.create({ data: { ...dto, status: 'active' } });
-        await logPlatform(tx, adminId, 'influencer_created', { influencerId: created.id, payoutPhone: maskPhone(dto.payoutPhone) });
+        const created = await tx.influencer.create({ data: { ...profile, status: 'active' } });
+        await logPlatform(tx, adminId, 'influencer_created', { influencerId: created.id, payoutPhone: maskPhone(profile.payoutPhone) });
+        await this.addCode(tx, adminId, created.id, firstCode);
       }),
     );
     return this.influencers();
@@ -220,15 +227,7 @@ export class PlatformReferralsService {
   async createCode(adminId: string, influencerId: string, dto: CreateCodeDto) {
     const influencer = await this.prisma.influencer.findUnique({ where: { id: influencerId }, select: { id: true } });
     if (!influencer) throw notFound('INFLUENCER_NOT_FOUND', 'Influenceur introuvable.');
-    try {
-      await this.prisma.$transaction(async (tx) => {
-        await tx.referralCode.create({ data: { ...dto, influencerId, expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null } });
-        await logPlatform(tx, adminId, 'code_created', { influencerId, ...dto });
-      });
-    } catch (error) {
-      if (isDuplicate(error)) throw conflict('CODE_TAKEN', 'Ce code existe déjà, et un code n’est jamais réattribué.');
-      throw error;
-    }
+    await this.prisma.$transaction((tx) => this.addCode(tx, adminId, influencerId, dto));
     return this.influencers();
   }
 
@@ -318,6 +317,16 @@ export class PlatformReferralsService {
     return this.settings();
   }
 
+  private async addCode(tx: Prisma.TransactionClient, adminId: string, influencerId: string, dto: CreateCodeDto): Promise<void> {
+    try {
+      await tx.referralCode.create({ data: { ...dto, influencerId, expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null } });
+    } catch (error) {
+      if (isDuplicate(error)) throw conflict('CODE_TAKEN', 'Ce code existe déjà, et un code n’est jamais réattribué.');
+      throw error;
+    }
+    await logPlatform(tx, adminId, 'code_created', { influencerId, ...dto });
+  }
+
   private async rejectDuplicates(work: () => Promise<void>): Promise<void> {
     try {
       await work();
@@ -345,7 +354,7 @@ export class PlatformReferralsController {
   }
 
   @Post('influencers')
-  createInfluencer(@Req() req: FastifyRequest, @Body() dto: InfluencerDto) {
+  createInfluencer(@Req() req: FastifyRequest, @Body() dto: CreateInfluencerDto) {
     return this.service.createInfluencer(adminOf(req).id, dto);
   }
 
