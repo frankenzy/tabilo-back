@@ -1,7 +1,9 @@
+import type { Scope } from '../src/commons/types';
 import { addMonths } from '../src/commons/utils/months';
 import { PrivacyService } from '../src/resources/privacy/privacy';
 import { createPlatformAdmin, setPlatformOwner } from '../src/resources/platform/platform';
 import { ReferralsService } from '../src/resources/referrals/referrals';
+import { SubscriptionService } from '../src/resources/subscription/subscription';
 import { PASSWORD, startApp, TestApp, unique } from './helpers';
 
 const DAY = 86_400_000;
@@ -322,6 +324,33 @@ describe('Spec 059 — parrainage', () => {
     await referrals('post', `/influencers/${id}/codes`).send({ code: second }).expect(201);
     const codes = await t.prisma.referralCode.findMany({ where: { influencerId: id }, orderBy: { createdAt: 'asc' } });
     expect(codes.map((row) => row.code)).toEqual([code, second]);
+  });
+
+  it('CA-059-33 et CA-059-35 à 37 — avantage montré au restaurant', async () => {
+    const benefitOf = async (tenantId: string) => {
+      const { id: establishmentId } = await t.prisma.establishment.findFirstOrThrow({ where: { tenantId } });
+      return (await t.app.get(SubscriptionService).overview({ tenantId, establishmentId, roleKey: 'owner' } as Scope)).referralBenefit;
+    };
+    const influencer = await newInfluencer();
+    const available = { status: 'available', code: influencer.code, discountRateBps: 1000 };
+
+    const tenantId = await signup(influencer.code);
+    expect(await benefitOf(tenantId)).toEqual(available);
+    const payment = await pay(tenantId);
+    expect(await benefitOf(tenantId)).toBeNull();
+    await cancel(payment.id);
+    expect(await benefitOf(tenantId)).toEqual(available);
+
+    const reviewed = await signup(influencer.code, { phone: influencer.phone });
+    expect(await benefitOf(reviewed)).toEqual({ status: 'under_review', code: influencer.code });
+    const { id } = (await referralOf(reviewed))!;
+    await referrals('post', `/links/${id}/review`).send({ accept: true, reason: 'Vérifié' }).expect(200);
+    expect(await benefitOf(reviewed)).toEqual(available);
+
+    const rejected = await signup(influencer.code, { phone: influencer.phone });
+    await referrals('post', `/links/${(await referralOf(rejected))!.id}/review`).send({ accept: false, reason: 'Son restaurant' }).expect(200);
+    expect(await benefitOf(rejected)).toBeNull();
+    expect(await benefitOf(await signup())).toBeNull();
   });
 
   it('CA-059-24 — sans session de la console, 404', async () => {
