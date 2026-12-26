@@ -1,6 +1,6 @@
 import { Controller, Get, Injectable, Module, Param, ParseUUIDPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
-import type { AccountState, PaymentMethod, Prisma } from '@prisma/client';
+import type { AccountState, PaymentMethod, Prisma, Referral } from '@prisma/client';
 import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanCatalog, type PlanKey } from '../../commons/constants/plans';
 import { AllowSuspended, CurrentScope } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
@@ -8,6 +8,7 @@ import { AuditService } from '../../commons/services/audit.service';
 import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import type { Scope } from '../../commons/types';
 import { forbidden, notFound } from '../../commons/utils/errors';
+import { canDiscount } from '../referrals/referrals';
 
 const DAY_MS = 86_400_000;
 
@@ -64,6 +65,16 @@ export function toReceiptView(payment: PaymentRow, plans: PlanCatalog): ReceiptV
   };
 }
 
+export type ReferralBenefit = { status: 'available'; code: string; discountRateBps: number } | { status: 'under_review'; code: string };
+
+/** Spec 059, R27 et R30 à R32 : ni l'influenceur, ni sa commission, ni le motif de vérification ne sortent d'ici. */
+export function referralBenefit(referral: (Pick<Referral, 'status' | 'discountPaymentId' | 'discountRateBps'> & { code: { code: string } }) | null): ReferralBenefit | null {
+  if (!referral || referral.discountRateBps === 0) return null;
+  const { code } = referral.code;
+  if (referral.status === 'under_review') return { status: 'under_review', code };
+  return canDiscount(referral) ? { status: 'available', code, discountRateBps: referral.discountRateBps } : null;
+}
+
 @Injectable()
 export class SubscriptionService {
   constructor(
@@ -112,7 +123,7 @@ export class SubscriptionService {
   async overview(scope: Scope) {
     this.assertOwner(scope);
     const [tenant, establishments, tables, staff, payments] = await Promise.all([
-      this.prisma.tenant.findUniqueOrThrow({ where: { id: scope.tenantId }, select: { name: true, plan: true, accountState: true, paidUntil: true } }),
+      this.prisma.tenant.findUniqueOrThrow({ where: { id: scope.tenantId }, select: { name: true, plan: true, accountState: true, paidUntil: true, referral: { include: { code: { select: { code: true } } } } } }),
       this.prisma.establishment.count({ where: { tenantId: scope.tenantId, archivedAt: null } }),
       this.prisma.diningTable.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, archivedAt: null } }),
       this.prisma.membership.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, user: { status: 'active' } } }),
@@ -122,12 +133,14 @@ export class SubscriptionService {
     const ordered = await this.catalog.ordered();
     const plan = plans[tenant.plan];
     return {
+      tenantName: tenant.name,
       plan: tenant.plan,
       planName: plan.name,
       state: tenant.accountState,
       paidUntil: tenant.paidUntil.toISOString(),
       graceUntil: new Date(tenant.paidUntil.getTime() + GRACE_DAYS * DAY_MS).toISOString(),
       contact: TABILO_WHATSAPP,
+      referralBenefit: referralBenefit(tenant.referral),
       usage: {
         establishments: { used: establishments, max: plan.limits.establishments },
         tables: { used: tables, max: plan.limits.tablesPerEstablishment },
