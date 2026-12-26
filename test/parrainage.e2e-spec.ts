@@ -42,9 +42,8 @@ describe('Spec 059 — parrainage', () => {
   const newInfluencer = async (codeOptions: object = {}): Promise<Influencer> => {
     const phone = newPhone();
     const code = newCode();
-    const list = (await referrals('post', '/influencers').send(influencerBody(phone)).expect(201)).body as { id: string; phone: string }[];
+    const list = (await referrals('post', '/influencers').send({ ...influencerBody(phone), firstCode: { code, ...codeOptions } }).expect(201)).body as { id: string; phone: string }[];
     const { id } = list.find((row) => row.phone === phone)!;
-    await referrals('post', `/influencers/${id}/codes`).send({ code, ...codeOptions }).expect(201);
     return { id, code, phone };
   };
 
@@ -304,6 +303,25 @@ describe('Spec 059 — parrainage', () => {
     await referrals('post', `/influencers/${influencer.id}/status`).send({ status: 'suspended', reason: 'Publications trompeuses' }).expect(200);
     expect(await payoutOf(influencer.id)).toBeUndefined();
     expect(await referralOf(await signup(influencer.code))).toBeNull();
+  });
+
+  it('CA-059-27 et CA-059-28 — fiche et premier code créés ensemble, ou rien', async () => {
+    const { id, code } = await newInfluencer();
+    expect(await t.prisma.influencer.findUnique({ where: { id }, include: { codes: true } })).toMatchObject({ status: 'active', codes: [{ code }] });
+
+    const phone = newPhone();
+    const refused = await referrals('post', '/influencers').send({ ...influencerBody(phone), firstCode: { code: code.toLowerCase() } }).expect(409);
+    expect(refused.body.code).toBe('CODE_TAKEN');
+    await referrals('post', '/influencers').send(influencerBody(phone)).expect(400);
+    expect(await t.prisma.influencer.count({ where: { phone } })).toBe(0);
+  });
+
+  it('CA-059-32 — un code de plus pour un influenceur existant', async () => {
+    const { id, code } = await newInfluencer();
+    const second = newCode();
+    await referrals('post', `/influencers/${id}/codes`).send({ code: second }).expect(201);
+    const codes = await t.prisma.referralCode.findMany({ where: { influencerId: id }, orderBy: { createdAt: 'asc' } });
+    expect(codes.map((row) => row.code)).toEqual([code, second]);
   });
 
   it('CA-059-24 — sans session de la console, 404', async () => {
