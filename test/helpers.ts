@@ -130,3 +130,16 @@ export async function guestRequest(t: TestApp, guest: Guest, typeIndex = 0): Pro
     .expect(200);
   return res.body.request.id as string;
 }
+
+/**
+ * Place l'établissement dans un fuseau où il est entre midi et 13 h : les tests « du jour »
+ * disposent toujours d'une matinée entière, quelle que soit l'heure réelle. Renvoie son minuit.
+ */
+export async function setMiddayTimezone(t: TestApp, owner: Account): Promise<Date> {
+  const now = new Date();
+  const offset = 12 - now.getUTCHours();
+  // Les zones « Etc/GMT » ont le signe inversé : Etc/GMT-3 est à UTC+3.
+  const timezone = `Etc/GMT${offset > 0 ? '-' : '+'}${Math.abs(offset)}`;
+  await t.prisma.establishment.update({ where: { id: owner.base.split('/').pop() }, data: { timezone } });
+  return new Date(Math.floor(now.getTime() / 3_600_000) * 3_600_000 - 12 * 3_600_000);
+}

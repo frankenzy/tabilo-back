@@ -59,7 +59,17 @@ export interface TodayTopItem {
   previousRank: number | null;
 }
 
-export type SalesPeriod = 'month' | 'year';
+export const SALES_PERIODS = ['day', 'month', 'year'] as const;
+export type SalesPeriod = (typeof SALES_PERIODS)[number];
+
+/** Spec 063, R16 : une barre par heure, par jour ou par mois. */
+const SALES_STEP: Record<SalesPeriod, string> = { day: '1 hour', month: '1 day', year: '1 month' };
+
+export interface SalesPoint {
+  /** Début de la barre, heure locale de l'établissement : « 2026-11-13T14:00 ». */
+  period: string;
+  paidMinor: number;
+}
 
 export interface SalesFigures {
   totalMinor: number;
@@ -102,9 +112,14 @@ export interface SalesOverview {
   /** Premier jour de la période en cours, « 2026-11-01 ». */
   from: string;
   current: SalesFigures;
-  /** Même durée, un mois ou un an plus tôt (R5). */
+  /** Même durée, un jour, un mois ou un an plus tôt (R5). */
   previous: SalesFigures;
   outstanding: Outstanding;
+  /** Spec 063, R13 : encaissé d'hier, journée entière ; null hors « jour ». */
+  previousDayPaidMinor: number | null;
+  /** Spec 063, R16 : leur somme est égale à `current.paidMinor`. */
+  series: SalesPoint[];
+  topItems: TodayTopItem[];
 }
 
 export const TIMELINE_BUCKETS = ['month', 'day', 'hour'] as const;
@@ -355,7 +370,6 @@ export class AnalyticsService {
   async today(scope: Scope): Promise<TodayOverview> {
     const base = this.scopeSql(scope);
     const midnight = Prisma.sql`(date_trunc('day', now() AT TIME ZONE est.timezone) AT TIME ZONE est.timezone)`;
-    const yesterdayMidnight = Prisma.sql`((date_trunc('day', now() AT TIME ZONE est.timezone) - interval '1 day') AT TIME ZONE est.timezone)`;
 
     const [clock] = await this.prisma.$queryRaw<{ hour: number }[]>`
       SELECT extract(hour FROM now() AT TIME ZONE est.timezone)::int AS hour
@@ -390,31 +404,7 @@ export class AnalyticsService {
       }
     }
 
-    const ranking = (from: Prisma.Sql, to: Prisma.Sql) => this.prisma.$queryRaw<{ menuItemId: string; name: string; quantity: number }[]>`
-      SELECT i."menuItemId" AS "menuItemId",
-        (array_agg(i.name ORDER BY r."createdAt" DESC))[1] AS name,
-        sum(i.quantity)::int AS quantity
-      FROM "ServiceRequestItem" i
-      JOIN "ServiceRequest" r ON r.id = i."requestId"
-      JOIN "Establishment" est ON est.id = r."establishmentId"
-      WHERE ${base} AND r.status <> 'cancelled' AND r."createdAt" >= ${from} AND r."createdAt" < ${to}
-      GROUP BY 1
-      ORDER BY sum(i.quantity) DESC, min(r."createdAt") ASC`;
-    const [today, yesterday] = await Promise.all([
-      ranking(midnight, Prisma.sql`now()`),
-      ranking(yesterdayMidnight, Prisma.sql`(now() - interval '1 day')`),
-    ]);
-    const previous = new Map(yesterday.map((row, index) => [row.menuItemId, index + 1]));
-    return {
-      hours,
-      topItems: today.slice(0, 3).map((row, index) => ({
-        menuItemId: row.menuItemId,
-        name: row.name,
-        quantity: row.quantity,
-        rank: index + 1,
-        previousRank: previous.get(row.menuItemId) ?? null,
-      })),
-    };
+    return { hours, topItems: await this.topItems(scope, 'day') };
   }
 
   /**
@@ -513,7 +503,7 @@ export class AnalyticsService {
   async sales(scope: Scope, period: SalesPeriod): Promise<SalesOverview> {
     // Spec 034, R4 : les ventes de l'année sont réservées aux formules qui les comprennent.
     if (period === 'year') await this.plans.assertFeature(scope.tenantId, 'yearly_stats');
-    const unit = period === 'month' ? '1 month' : '1 year';
+    const unit = `1 ${period}`;
     const trunc = Prisma.raw(`'${period}'`);
     const [row] = await this.prisma.$queryRaw<
       {
@@ -532,7 +522,7 @@ export class AnalyticsService {
         WHERE e.id = ${scope.establishmentId}::uuid AND e."tenantId" = ${scope.tenantId}::uuid
       ),
       ranges AS (
-        -- shift 0 : période en cours ; shift 1 : même durée, un mois ou un an plus tôt.
+        -- shift 0 : période en cours ; shift 1 : même durée, un jour, un mois ou un an plus tôt.
         SELECT s AS shift,
           (date_trunc(${trunc}, est.local_now) - s * ${unit}::interval) AT TIME ZONE est.tz AS start,
           (est.local_now - s * ${unit}::interval) AT TIME ZONE est.tz AS stop
@@ -605,7 +595,62 @@ export class AnalyticsService {
       };
     };
     const outstanding = { amountMinor: Math.round(row.outstanding.amountMinor), orders: row.outstanding.orders, tables: row.outstanding.tables };
-    return { currency: row.currency, period, from: row.from, current: figures(0), previous: figures(1), outstanding };
+    const [series, previousDayPaidMinor, topItems] = await Promise.all([
+      this.paidSeries(scope, period),
+      period === 'day' ? this.paidYesterday(scope) : null,
+      this.topItems(scope, period),
+    ]);
+    return { currency: row.currency, period, from: row.from, current: figures(0), previous: figures(1), outstanding, previousDayPaidMinor, series, topItems };
+  }
+
+  private async paidSeries(scope: Scope, period: SalesPeriod): Promise<SalesPoint[]> {
+    const step = SALES_STEP[period];
+    return this.prisma.$queryRaw<SalesPoint[]>`
+      WITH est AS (
+        SELECT e.timezone AS tz, now() AT TIME ZONE e.timezone AS local_now
+        FROM "Establishment" e
+        WHERE e.id = ${scope.establishmentId}::uuid AND e."tenantId" = ${scope.tenantId}::uuid
+      )
+      SELECT to_char(bar.start, 'YYYY-MM-DD"T"HH24:MI') AS period,
+        coalesce(sum(r."totalMinor"), 0)::bigint::float8 AS "paidMinor"
+      FROM est
+      CROSS JOIN LATERAL generate_series(date_trunc(${period}, est.local_now), est.local_now, ${step}::interval) AS bar(start)
+      LEFT JOIN "ServiceRequest" r ON ${this.scopeSql(scope)} AND r."totalMinor" IS NOT NULL
+        AND r."paidAt" >= bar.start AT TIME ZONE est.tz
+        AND r."paidAt" < (bar.start + ${step}::interval) AT TIME ZONE est.tz
+      GROUP BY bar.start ORDER BY bar.start`;
+  }
+
+  private async paidYesterday(scope: Scope): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<{ paidMinor: number }[]>`
+      SELECT coalesce(sum(r."totalMinor"), 0)::bigint::float8 AS "paidMinor"
+      FROM "ServiceRequest" r JOIN "Establishment" est ON est.id = r."establishmentId"
+      WHERE ${this.scopeSql(scope)} AND r."totalMinor" IS NOT NULL
+        AND r."paidAt" >= (date_trunc('day', now() AT TIME ZONE est.timezone) - interval '1 day') AT TIME ZONE est.timezone
+        AND r."paidAt" < date_trunc('day', now() AT TIME ZONE est.timezone) AT TIME ZONE est.timezone`;
+    return row.paidMinor;
+  }
+
+  /** Spec 008, R3 et R5, et spec 063, R17 : trois produits les plus commandés, avec leur rang sur la même durée de la période précédente. */
+  private async topItems(scope: Scope, period: SalesPeriod): Promise<TodayTopItem[]> {
+    const ranking = (periodsAgo: 0 | 1) => {
+      const shift = Prisma.sql`${`${periodsAgo} ${period}`}::interval`;
+      return this.prisma.$queryRaw<{ menuItemId: string; name: string; quantity: number }[]>`
+        SELECT i."menuItemId" AS "menuItemId",
+          (array_agg(i.name ORDER BY r."createdAt" DESC))[1] AS name,
+          sum(i.quantity)::int AS quantity
+        FROM "ServiceRequestItem" i
+        JOIN "ServiceRequest" r ON r.id = i."requestId"
+        JOIN "Establishment" est ON est.id = r."establishmentId"
+        WHERE ${this.scopeSql(scope)} AND r.status <> 'cancelled'
+          AND r."createdAt" >= (date_trunc(${period}, now() AT TIME ZONE est.timezone) - ${shift}) AT TIME ZONE est.timezone
+          AND r."createdAt" < ((now() AT TIME ZONE est.timezone) - ${shift}) AT TIME ZONE est.timezone
+        GROUP BY 1
+        ORDER BY sum(i.quantity) DESC, min(r."createdAt") ASC`;
+    };
+    const [current, previous] = await Promise.all([ranking(0), ranking(1)]);
+    const previousRanks = new Map(previous.map((row, index) => [row.menuItemId, index + 1]));
+    return current.slice(0, 3).map((row, index) => ({ ...row, rank: index + 1, previousRank: previousRanks.get(row.menuItemId) ?? null }));
   }
 
   /** Spec 027, R13 : clients partis sans payer pendant la période en cours, le plus récent d'abord. */

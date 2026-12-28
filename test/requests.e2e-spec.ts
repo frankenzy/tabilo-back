@@ -246,6 +246,9 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
 
   describe('escalade, outbox et indicateurs', () => {
     it("escalade une demande en retard sans changer son statut, puis l'acquitte", async () => {
+      const escalation = t.app.get(EscalationService);
+      // Escalade d'abord les demandes en retard laissées par les autres fichiers de test.
+      await escalation.evaluate();
       const floor = await createTable(t, owner);
       const guest = await openSession(t, floor.code);
       const fresh = await guestRequest(t, guest, 0);
@@ -255,7 +258,6 @@ describe('Demandes : parcours client, cycle de vie, concurrence, escalade', () =
       // La règle « non résolue après 15 min » s'applique à une demande en cours vieille de 20 min.
       await t.prisma.serviceRequest.update({ where: { id: late }, data: { createdAt: new Date(Date.now() - 20 * 60_000) } });
 
-      const escalation = t.app.get(EscalationService);
       expect(await escalation.evaluate()).toBe(1);
       expect(await escalation.evaluate()).toBe(0); // idempotent
       const row = await t.prisma.serviceRequest.findUniqueOrThrow({ where: { id: late } });

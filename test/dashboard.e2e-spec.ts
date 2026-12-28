@@ -1,4 +1,4 @@
-import { Account, addStaff, createTable, openSession, registerTenant, startApp, TestApp } from './helpers';
+import { Account, addStaff, createTable, openSession, registerTenant, setMiddayTimezone, startApp, TestApp } from './helpers';
 
 interface TodayHour {
   hour: string;
@@ -20,7 +20,7 @@ interface TodayTopItem {
 /**
  * Spec 008 — Tableau de bord : demandes par heure et top 3 des produits.
  * Chaque test cite le critère d'acceptation qu'il couvre (specs/008-tableau-de-bord-graphes/spec.md).
- * Le tenant de test est en UTC (Africa/Abidjan) : « 00:00 » et « 01:00 » d'aujourd'hui sont des heures sûres.
+ * L'établissement est placé à midi : « 00:00 » et « 01:00 » d'aujourd'hui sont toujours passées.
  */
 describe('Spec 008 — tableau de bord du jour', () => {
   let t: TestApp;
@@ -29,16 +29,13 @@ describe('Spec 008 — tableau de bord du jour', () => {
   let code: string;
   const items: Record<string, string> = {};
 
-  const midnightUtc = () => {
-    const date = new Date();
-    date.setUTCHours(0, 0, 0, 0);
-    return date;
-  };
+  let midnight: Date;
   const at = (base: Date, minutes: number) => new Date(base.getTime() + minutes * 60_000);
 
   beforeAll(async () => {
     t = await startApp();
     owner = await registerTenant(t, 'Maquis du Tableau');
+    midnight = await setMiddayTimezone(t, owner);
     waiter = await addStaff(t, owner, 'waiter', 'Koffi');
     const category = await t.http.post(`${owner.base}/menu/categories`).set(owner.auth).send({ name: 'Plats' }).expect(201);
     for (const name of ['Garba', 'Alloco', 'Bissap', 'Dêguê']) {
@@ -77,7 +74,6 @@ describe('Spec 008 — tableau de bord du jour', () => {
   });
 
   it('CA-008-01 et CA-008-02 — heures par état, top 3 hors annulées', async () => {
-    const midnight = midnightUtc();
     // 00 h : une terminée, une prise en charge, une annulée. 01 h : une en attente.
     const done = await order({ Garba: 5 }, at(midnight, 10));
     await act(done, 'prepare');
@@ -92,7 +88,7 @@ describe('Spec 008 — tableau de bord du jour', () => {
     expect(body.hours[0]).toEqual({ hour: '00:00', waiting: 0, progress: 1, ready: 0, resolved: 1, cancelled: 1 });
     expect(body.hours[1]).toEqual({ hour: '01:00', waiting: 1, progress: 0, ready: 0, resolved: 0, cancelled: 0 });
     // Une barre par heure jusqu'à l'heure en cours.
-    expect(body.hours[body.hours.length - 1].hour).toBe(`${String(new Date().getUTCHours()).padStart(2, '0')}:00`);
+    expect(body.hours[body.hours.length - 1].hour).toBe('12:00');
 
     expect(body.topItems.map((item) => [item.name, item.quantity, item.rank])).toEqual([
       ['Garba', 5, 1],
@@ -102,13 +98,13 @@ describe('Spec 008 — tableau de bord du jour', () => {
   });
 
   it('CA-008-03 — le rang d’hier à la même heure donne la tendance', async () => {
-    const yesterday = at(midnightUtc(), -24 * 60);
+    const yesterday = at(midnight, -24 * 60);
     // Hier, avant l'heure actuelle : Alloco 1er, Garba 2e, Bissap absent.
     await order({ Alloco: 6 }, at(yesterday, 5));
     await order({ Garba: 2 }, at(yesterday, 6));
     // Hier après l'heure actuelle : ne compte pas pour « hier à la même heure ».
     const later = new Date(Date.now() - 24 * 3_600_000 + 60_000);
-    if (later.getUTCDate() === yesterday.getUTCDate()) await order({ Bissap: 9 }, later);
+    await order({ Bissap: 9 }, later);
 
     const top = ((await today(owner).expect(200)).body as { topItems: TodayTopItem[] }).topItems;
     const byName = Object.fromEntries(top.map((item) => [item.name, item.previousRank]));
@@ -122,6 +118,7 @@ describe('Spec 008 — tableau de bord du jour', () => {
     const timeline = async (query: Record<string, string | number>) =>
       (await t.http.get(`${owner.base}/analytics/timeline`).query(query).set(owner.auth).expect(200)).body as Timeline;
 
+    await t.prisma.establishment.update({ where: { id: owner.base.split('/').pop() }, data: { timezone: 'Africa/Abidjan' } });
     const now = new Date();
     const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 3, 10, 0));
     const september = new Date(Date.UTC(lastMonth.getUTCFullYear(), 8, 20, 12, 0));
@@ -158,6 +155,7 @@ describe('Spec 008 — tableau de bord du jour', () => {
 
   it('CA-008-07 — indicateurs de la période choisie, calculés comme la page Statistiques', async () => {
     const shop = await registerTenant(t, 'Maquis des Indicateurs');
+    await setMiddayTimezone(t, shop);
     const category = await t.http.post(`${shop.base}/menu/categories`).set(shop.auth).send({ name: 'Plats' }).expect(201);
     const item = await t.http.post(`${shop.base}/menu/items`).set(shop.auth).send({ categoryId: category.body.id, name: 'Garba', priceMinor: 1000 }).expect(201);
     await t.http.patch(shop.base).set(shop.auth).send({ maxActiveRequestsPerTable: 20 }).expect(200);

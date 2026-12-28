@@ -122,6 +122,8 @@ describe('Specs 034 à 037 — abonnements', () => {
     expect(locked.body.code).toBe('PLAN_FEATURE_LOCKED');
     expect((await t.http.patch(`${menu}/items/${garba.id}`).set(owner.auth).send({ promoPriceMinor: 1000 }).expect(403)).body.code).toBe('PLAN_FEATURE_LOCKED');
     expect((await t.http.get(`${owner.base}/analytics/sales`).query({ period: 'year' }).set(owner.auth).expect(403)).body.code).toBe('PLAN_FEATURE_LOCKED');
+    // CA-063-12 : le jour et le mois restent ouverts.
+    for (const period of ['day', 'month']) await t.http.get(`${owner.base}/analytics/sales`).query({ period }).set(owner.auth).expect(200);
     // R5 : la formule déjà à la carte se commande toujours.
     const table = await createTable(t, owner, '1');
     const guest = await openSession(t, table.code);

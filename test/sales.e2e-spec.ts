@@ -1,18 +1,25 @@
-import { Account, addStaff, createTable, openSession, registerTenant, startApp, TestApp } from './helpers';
+import { Account, addStaff, createTable, openSession, registerTenant, setMiddayTimezone, startApp, TestApp } from './helpers';
 
 interface Figures {
   totalMinor: number;
   orders: number;
   passages: number;
   averageMinor: number | null;
+  paidMinor: number;
+  writtenOffMinor: number;
 }
+
+type Period = 'day' | 'month' | 'year';
 
 interface Sales {
   currency: string;
-  period: 'month' | 'year';
+  period: Period;
   from: string;
   current: Figures;
   previous: Figures;
+  previousDayPaidMinor: number | null;
+  series: { period: string; paidMinor: number }[];
+  topItems: { name: string; quantity: number; rank: number; previousRank: number | null }[];
 }
 
 /**
@@ -64,9 +71,15 @@ describe('Spec 009 — ventes du tableau de bord', () => {
       if (when) await t.prisma.serviceRequest.update({ where: { id }, data: { createdAt: when, resolvedAt: state === 'served' ? when : null } });
       return id;
     }
-    const sales = async (period: 'month' | 'year' = 'month') =>
+    const sales = async (period: Period = 'month') =>
       (await t.http.get(`${owner.base}/analytics/sales`).query({ period }).set(owner.auth).expect(200)).body as Sales;
-    return { owner, order, sales };
+    /** Commande servie et réglée à la date donnée. */
+    async function paid(priceMinor: number, when: Date) {
+      const id = await order('A', priceMinor, 'served', when);
+      await t.prisma.serviceRequest.update({ where: { id }, data: { paidAt: when } });
+      return id;
+    }
+    return { owner, order, paid, sales };
   }
 
   it('CA-009-01 — total vendu du mois : seules les commandes servies comptent', async () => {
@@ -125,5 +138,66 @@ describe('Spec 009 — ventes du tableau de bord', () => {
     const waiter: Account = await addStaff(t, owner, 'waiter', 'Koffi');
     await t.http.get(`${waiter.base}/analytics/sales`).set(waiter.auth).expect(403);
     await t.http.get(`${owner.base}/analytics/sales`).query({ period: 'week' }).set(owner.auth).expect(400);
+  });
+
+  it('CA-063-06, 07 — vente du jour : hier à la même heure, hier en tout, coupure à minuit de l’établissement', async () => {
+    const { owner, paid, sales } = await shop('Ventes du jour');
+    const midnight = await setMiddayTimezone(t, owner);
+    await paid(10000, at(midnight, -20));
+    await paid(10000, at(midnight, -1 / 60));
+    await paid(12000, at(midnight, 1 / 60));
+    const body = await sales('day');
+    expect(body.current.paidMinor).toBe(12000);
+    expect(body.previous.paidMinor).toBe(10000);
+    expect(body.previousDayPaidMinor).toBe(20000);
+    expect((await sales('month')).previousDayPaidMinor).toBeNull();
+  });
+
+  it('CA-063-08 — barres par heure, par jour puis par mois, dont la somme égale le total encaissé', async () => {
+    const { owner, paid, sales } = await shop('Ventes en barres');
+    const midnight = await setMiddayTimezone(t, owner);
+    await paid(3000, at(midnight, 2));
+    await paid(4500, at(midnight, 9.5));
+    await paid(1000, at(midnight, -24 * 40));
+    const total = (body: Sales) => body.series.reduce((sum, point) => sum + point.paidMinor, 0);
+
+    const day = await sales('day');
+    expect(day.series).toHaveLength(13);
+    expect(day.series[9]).toEqual({ period: `${day.from}T09:00`, paidMinor: 4500 });
+    const month = await sales('month');
+    expect(month.series).toHaveLength(Number(day.from.slice(8)));
+    const year = await sales('year');
+    expect(year.series).toHaveLength(Number(day.from.slice(5, 7)));
+    for (const body of [day, month, year]) expect(total(body)).toBe(body.current.paidMinor);
+    expect(day.current.paidMinor).toBe(7500);
+  });
+
+  it('CA-063-10 — le top 3 suit la période', async () => {
+    const { owner, order, sales } = await shop('Produits de la période');
+    const midnight = await setMiddayTimezone(t, owner);
+    await order('A', 1000, 'served', at(midnight, 1));
+    await order('A', 1000, 'served', at(midnight, 2));
+    await order('A', 2000, 'served', at(midnight, 3));
+    for (const hour of [1, 2, 3]) await order('B', 2000, 'served', at(midnight, hour - 24));
+    const day = await sales('day');
+    expect(day.topItems.map((item) => [item.name, item.quantity, item.rank, item.previousRank])).toEqual([
+      ['Plat 1000', 2, 1, null],
+      ['Plat 2000', 1, 2, 1],
+    ]);
+    const year = await sales('year');
+    const sameYear = new Date(midnight.getTime() - 24 * 3_600_000).getUTCFullYear() === Number(year.from.slice(0, 4));
+    if (sameYear) expect(year.topItems[0]).toMatchObject({ name: 'Plat 2000', quantity: 4 });
+  });
+
+  it('CA-063-09 — les impayés du jour ne reprennent pas ceux d’hier', async () => {
+    const { owner, order, sales } = await shop('Impayés du jour');
+    const midnight = await setMiddayTimezone(t, owner);
+    const leave = async (priceMinor: number, when: Date) =>
+      t.prisma.serviceRequest.update({ where: { id: await order('A', priceMinor, 'served', when) }, data: { writtenOffAt: when } });
+    await leave(3000, at(midnight, 5));
+    await leave(4000, at(midnight, -5));
+    expect((await sales('day')).current.writtenOffMinor).toBe(3000);
+    const list = (await t.http.get(`${owner.base}/analytics/unpaid`).query({ period: 'day' }).set(owner.auth).expect(200)).body;
+    expect(list.map((row: { amountMinor: number }) => row.amountMinor)).toEqual([3000]);
   });
 });

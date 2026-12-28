@@ -4,7 +4,7 @@ import { Type } from 'class-transformer';
 import { IsDate, IsIn, IsInt, IsOptional, IsUUID, Max, Min } from 'class-validator';
 import { CurrentScope, RequirePermissions } from '../../commons/decorators';
 import type { Scope } from '../../commons/types';
-import { AnalyticsService, TIMELINE_BUCKETS, type SalesPeriod, type TimelineBucket } from './analytics.service';
+import { AnalyticsService, SALES_PERIODS, TIMELINE_BUCKETS, type SalesPeriod, type TimelineBucket } from './analytics.service';
 
 export class ReportQuery {
   @ApiProperty() @Type(() => Date) @IsDate()
@@ -35,7 +35,7 @@ export class TimelineQuery {
 }
 
 export class SalesQuery {
-  @ApiPropertyOptional({ enum: ['month', 'year'], default: 'month' }) @IsOptional() @IsIn(['month', 'year'])
+  @ApiPropertyOptional({ enum: SALES_PERIODS, default: 'month' }) @IsOptional() @IsIn(SALES_PERIODS)
   period: SalesPeriod = 'month';
 }
 
@@ -68,7 +68,7 @@ export class AnalyticsController {
 
   @Get('sales')
   @RequirePermissions('analytics.read')
-  @ApiOperation({ summary: 'Ventes du mois ou de l’année en cours, comparées à la période précédente (spec 009)' })
+  @ApiOperation({ summary: 'Ventes du jour, du mois ou de l’année en cours, comparées à la période précédente (specs 009 et 063)' })
   sales(@CurrentScope() scope: Scope, @Query() query: SalesQuery) {
     return this.analytics.sales(scope, query.period);
   }
