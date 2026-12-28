@@ -3,6 +3,7 @@ import type { AccountState, PaymentMethod } from '@prisma/client';
 import { GRACE_DAYS, type PlanCatalog, type PlanDefinition, type PlanKey } from '../../commons/constants/plans';
 import { PrismaService } from '../../commons/prisma/prisma.service';
 import { byPrice, PlanCatalogService } from '../../commons/services/plan-catalog.service';
+import { accountStateFor, ANY_PAYMENT } from '../subscription/subscription';
 
 const DAY_MS = 86_400_000;
 /** Spec 050, Q2 : seuils retenus par le porteur. */
@@ -11,18 +12,22 @@ const INACTIVE_DAYS = 14;
 const NEAR_LIMIT_RATIO = 0.8;
 const CONVERSION_WINDOW_DAYS = 90;
 
-export type TodoReason = 'past_due' | 'trial_ending' | 'renewal_due' | 'inactive' | 'near_limit';
-const TODO_ORDER: TodoReason[] = ['past_due', 'trial_ending', 'renewal_due', 'inactive', 'near_limit'];
+export type TodoReason = 'past_due' | 'trial_expired' | 'trial_ending' | 'renewal_due' | 'inactive' | 'near_limit';
+const TODO_ORDER: TodoReason[] = ['past_due', 'trial_expired', 'trial_ending', 'renewal_due', 'inactive', 'near_limit'];
+/** Spec 065, R8 : payés et non suspendus. */
+const PAYING_STATES: AccountState[] = ['active', 'past_due'];
 
 export interface TodoItem {
   tenantId: string;
   name: string;
   reason: TodoReason;
-  /** past_due : jours de retard ; trial_ending, renewal_due : jours restants ; inactive : jours sans commande. */
+  /** past_due, trial_expired : jours de retard ; trial_ending, renewal_due : jours restants ; inactive : jours sans commande. */
   days: number;
-  /** past_due : jours restants avant la suspension automatique (spec 035). */
+  /** past_due, trial_expired : jours restants avant la suspension automatique (spec 035). */
   daysBeforeSuspension?: number;
   limit?: { kind: 'establishments' | 'tables' | 'staff'; used: number; max: number };
+  /** Spec 065, R5 : prix mensuel attendu, pour les motifs qui appellent un paiement. */
+  expectedMinor?: number;
   phone: string | null;
 }
 
@@ -43,6 +48,8 @@ interface TenantStats extends LimitUsage {
 const monthKey = (date: Date) => date.toISOString().slice(0, 7);
 const startOfMonth = (date: Date, offset = 0) => new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + offset, 1));
 const wholeDays = (ms: number) => Math.floor(ms / DAY_MS);
+/** Abidjan est à l'heure UTC : le jour calendaire se lit sans fuseau, comme sur la fiche du compte. */
+const calendarDays = (from: Date, to: Date) => wholeDays(to.getTime()) - wholeDays(from.getTime());
 
 /**
  * Spec 050 : tableau de bord de la console. Tout se calcule à la lecture, en UTC (fuseau d'Abidjan, R1).
@@ -57,11 +64,15 @@ export class PlatformDashboardService {
 
   async dashboard(now = new Date()) {
     const monthStart = startOfMonth(now);
-    const tenants = await this.prisma.tenant.findMany({
+    const rows = await this.prisma.tenant.findMany({
       where: { closedAt: null, erasedAt: null },
-      select: { id: true, name: true, plan: true, accountState: true, paidUntil: true, createdAt: true },
+      select: { id: true, name: true, plan: true, paidUntil: true, createdAt: true, manuallySuspended: true, payments: ANY_PAYMENT },
     });
-    const [plans, revenue, lostThisMonth, conversion, stats, usage, recentActivity] = await Promise.all([
+    const tenants = rows.map(({ payments, manuallySuspended, ...tenant }) => {
+      const hasPaid = payments.length > 0;
+      return { ...tenant, hasPaid, state: accountStateFor(tenant.paidUntil, now, hasPaid, manuallySuspended) };
+    });
+    const [plans, revenue, lostThisMonth, conversion, stats, usage, recentActivity, payoutsToApprove] = await Promise.all([
       this.catalog.all(tenants.map((tenant) => tenant.plan)),
       this.revenue(now),
       this.lostSince(monthStart),
@@ -69,15 +80,16 @@ export class PlatformDashboardService {
       this.statsByTenant(now),
       this.usage(now),
       this.recentActivity(),
+      this.payoutsToApprove(),
     ]);
 
     const byState: Record<AccountState, number> = { trial: 0, active: 0, past_due: 0, suspended: 0 };
     const byPlan = new Map<PlanKey, number>();
-    let mrrMinor = 0;
+    const paying = tenants.filter((tenant) => tenant.hasPaid && PAYING_STATES.includes(tenant.state));
+    const mrrMinor = paying.reduce((sum, tenant) => sum + plans[tenant.plan].monthlyPriceMinor, 0);
     for (const tenant of tenants) {
-      byState[tenant.accountState] += 1;
+      byState[tenant.state] += 1;
       byPlan.set(tenant.plan, (byPlan.get(tenant.plan) ?? 0) + 1);
-      if (tenant.accountState === 'active' || tenant.accountState === 'past_due') mrrMinor += plans[tenant.plan].monthlyPriceMinor;
     }
 
     return {
@@ -85,12 +97,15 @@ export class PlatformDashboardService {
       revenue: { mrrMinor, ...revenue },
       accounts: {
         byState,
+        paying: paying.length,
+        payingLate: paying.filter((tenant) => tenant.state === 'past_due').length,
         byPlan: byPrice(Object.values(plans)).map((plan) => ({ plan: plan.key, name: plan.name, count: byPlan.get(plan.key) ?? 0 })),
         newThisMonth: tenants.filter((tenant) => tenant.createdAt >= monthStart).length,
         lostThisMonth,
         conversion,
       },
       todo: this.todo(tenants, stats, plans, now),
+      payoutsToApprove,
       usage,
       recentActivity,
     };
@@ -158,9 +173,13 @@ export class PlatformDashboardService {
         SELECT t.id AS "tenantId",
           (SELECT count(*)::int FROM "ServiceRequest" r WHERE r."tenantId" = t.id AND r."totalMinor" IS NOT NULL AND r."createdAt" >= ${since}) AS "orders30d",
           (SELECT max(r."createdAt") FROM "ServiceRequest" r WHERE r."tenantId" = t.id AND r."totalMinor" IS NOT NULL) AS "lastActivity",
-          (SELECT e.phone FROM "Establishment" e
-             WHERE e."tenantId" = t.id AND e."archivedAt" IS NULL AND e.phone IS NOT NULL AND e.phone <> ''
-             ORDER BY e."createdAt" LIMIT 1) AS phone
+          coalesce(
+            (SELECT u.phone FROM "User" u JOIN "Membership" m ON m."userId" = u.id JOIN "Role" o ON o.id = m."roleId" AND o.key = 'owner' AND o."tenantId" IS NULL
+               WHERE u."tenantId" = t.id AND u.status = 'active' AND u.phone IS NOT NULL AND u.phone <> ''
+               ORDER BY u."createdAt" LIMIT 1),
+            (SELECT e.phone FROM "Establishment" e
+               WHERE e."tenantId" = t.id AND e."archivedAt" IS NULL AND e.phone IS NOT NULL AND e.phone <> ''
+               ORDER BY e."createdAt" LIMIT 1)) AS phone
         FROM "Tenant" t WHERE t."closedAt" IS NULL AND t."erasedAt" IS NULL`,
       limitUsage(this.prisma),
     ]);
@@ -170,25 +189,26 @@ export class PlatformDashboardService {
 
   /** R5 : une ligne par motif, du plus urgent au moins urgent ; les comptes suspendus n'y sont pas. */
   private todo(
-    tenants: { id: string; name: string; plan: PlanKey; accountState: AccountState; paidUntil: Date }[],
+    tenants: { id: string; name: string; plan: PlanKey; state: AccountState; hasPaid: boolean; paidUntil: Date }[],
     stats: Map<string, TenantStats>,
     plans: PlanCatalog,
     now: Date,
   ): TodoItem[] {
     const items: TodoItem[] = [];
     for (const tenant of tenants) {
-      if (tenant.accountState === 'suspended') continue;
+      if (tenant.state === 'suspended') continue;
       const row = stats.get(tenant.id);
       const base = { tenantId: tenant.id, name: tenant.name, phone: row?.phone ?? null };
+      const expectedMinor = plans[tenant.plan].monthlyPriceMinor;
       const untilDue = tenant.paidUntil.getTime() - now.getTime();
 
-      if (tenant.accountState === 'past_due') {
-        const daysLate = wholeDays(-untilDue);
-        items.push({ ...base, reason: 'past_due', days: daysLate, daysBeforeSuspension: Math.max(GRACE_DAYS - daysLate, 0) });
+      if (tenant.state === 'past_due') {
+        const daysLate = calendarDays(tenant.paidUntil, now);
+        items.push({ ...base, reason: tenant.hasPaid ? 'past_due' : 'trial_expired', expectedMinor, days: daysLate, daysBeforeSuspension: Math.max(GRACE_DAYS - daysLate, 0) });
       }
       if (untilDue >= 0 && untilDue <= DUE_SOON_DAYS * DAY_MS) {
-        if (tenant.accountState === 'trial') items.push({ ...base, reason: 'trial_ending', days: Math.ceil(untilDue / DAY_MS) });
-        if (tenant.accountState === 'active') items.push({ ...base, reason: 'renewal_due', days: Math.ceil(untilDue / DAY_MS) });
+        if (tenant.state === 'trial') items.push({ ...base, expectedMinor, reason: 'trial_ending', days: calendarDays(now, tenant.paidUntil) });
+        if (tenant.state === 'active') items.push({ ...base, expectedMinor, reason: 'renewal_due', days: calendarDays(now, tenant.paidUntil) });
       }
       if (row?.lastActivity && now.getTime() - row.lastActivity.getTime() >= INACTIVE_DAYS * DAY_MS) {
         items.push({ ...base, reason: 'inactive', days: wholeDays(now.getTime() - row.lastActivity.getTime()) });
@@ -196,7 +216,7 @@ export class PlatformDashboardService {
       const limit = row && nearestLimit(plans[tenant.plan].limits, row);
       if (limit) items.push({ ...base, reason: 'near_limit', days: 0, limit });
     }
-    const urgency = (item: TodoItem) => (item.reason === 'past_due' ? -(item.daysBeforeSuspension ?? 0) : item.reason === 'inactive' ? -item.days : item.days);
+    const urgency = (item: TodoItem) => (item.daysBeforeSuspension !== undefined ? item.daysBeforeSuspension : item.reason === 'inactive' ? -item.days : item.days);
     return items.sort((a, b) => TODO_ORDER.indexOf(a.reason) - TODO_ORDER.indexOf(b.reason) || urgency(a) - urgency(b));
   }
 
@@ -228,12 +248,19 @@ export class PlatformDashboardService {
     return { ordersByDay, activeAccounts7d: active.count, topAccounts: top };
   }
 
+  /** Spec 065, R5 : `month` est le mois du plus ancien versement à valider. */
+  private async payoutsToApprove() {
+    const drafts = await this.prisma.payout.findMany({ where: { status: 'draft' }, select: { period: true, netMinor: true }, orderBy: { period: 'asc' } });
+    if (drafts.length === 0) return null;
+    return { count: drafts.length, netMinor: drafts.reduce((sum, draft) => sum + draft.netMinor, 0), month: drafts[0].period };
+  }
+
   /** R8 : les connexions des administrateurs, réussies ou non, ne sont pas des actions. */
   private async recentActivity() {
     const entries = await this.prisma.platformAuditLog.findMany({
       where: { NOT: { action: { startsWith: 'platform.login' } }, action: { not: 'platform.account_locked' } },
       orderBy: { createdAt: 'desc' },
-      take: 10,
+      take: 5,
     });
     const [admins, tenants] = await Promise.all([
       this.prisma.platformAdmin.findMany({ where: { id: { in: entries.map((entry) => entry.adminId) } }, select: { id: true, name: true } }),
@@ -267,8 +294,8 @@ function nearestLimit(limits: PlanDefinition['limits'], row: LimitUsage): TodoIt
   return nearest && nearest.used / nearest.max >= NEAR_LIMIT_RATIO ? nearest : null;
 }
 
-/** Usage des limites des comptes ouverts, d'une formule ou de toutes. */
-export async function limitUsage(prisma: PrismaService, plan?: PlanKey): Promise<Map<string, LimitUsage>> {
+/** Usage des limites des comptes ouverts : tous, ceux d'une formule, ou un seul. */
+export async function limitUsage(prisma: PrismaService, { plan, tenantId }: { plan?: PlanKey; tenantId?: string } = {}): Promise<Map<string, LimitUsage>> {
   const rows = await prisma.$queryRaw<(LimitUsage & { tenantId: string })[]>`
     SELECT t.id AS "tenantId",
       (SELECT count(*)::int FROM "Establishment" e WHERE e."tenantId" = t.id AND e."archivedAt" IS NULL) AS establishments,
@@ -278,6 +305,7 @@ export async function limitUsage(prisma: PrismaService, plan?: PlanKey): Promise
          SELECT count(*) AS n FROM "Membership" m JOIN "User" u ON u.id = m."userId" AND u.status = 'active'
          WHERE m."tenantId" = t.id GROUP BY m."establishmentId") x) AS "maxStaff"
     FROM "Tenant" t
-    WHERE t."closedAt" IS NULL AND t."erasedAt" IS NULL AND (${plan ?? null}::text IS NULL OR t.plan::text = ${plan ?? null}::text)`;
+    WHERE t."closedAt" IS NULL AND t."erasedAt" IS NULL AND (${plan ?? null}::text IS NULL OR t.plan::text = ${plan ?? null}::text)
+      AND (${tenantId ?? null}::uuid IS NULL OR t.id = ${tenantId ?? null}::uuid)`;
   return new Map(rows.map(({ tenantId, ...usage }) => [tenantId, usage]));
 }

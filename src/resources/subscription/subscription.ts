@@ -23,6 +23,31 @@ export function accountStateFor(paidUntil: Date, now: Date, hasPayment: boolean,
   return 'suspended';
 }
 
+/** De quoi savoir si un compte a déjà payé. */
+export const ANY_PAYMENT = { where: { cancelledAt: null }, select: { id: true }, take: 1 } satisfies Prisma.Tenant$paymentsArgs;
+
+const PAID: Prisma.TenantWhereInput = { payments: { some: { cancelledAt: null } } };
+
+/** Spec 065, R6 : le même état que `accountStateFor`, en filtre ; la colonne `accountState` attend la tâche horaire. */
+export function whereState(state: AccountState, now: Date): Prisma.TenantWhereInput {
+  const graceStart = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
+  switch (state) {
+    case 'suspended':
+      return { OR: [{ manuallySuspended: true }, { paidUntil: { lt: graceStart } }] };
+    case 'past_due':
+      return { manuallySuspended: false, paidUntil: { gte: graceStart, lt: now } };
+    case 'active':
+      return { manuallySuspended: false, paidUntil: { gte: now }, ...PAID };
+    case 'trial':
+      return { manuallySuspended: false, paidUntil: { gte: now }, NOT: PAID };
+  }
+}
+
+/** Spec 065, R8 : un essai terminé sans paiement n'est pas un compte payant. */
+export function wherePaying(now: Date): Prisma.TenantWhereInput {
+  return { closedAt: null, erasedAt: null, AND: [PAID, { OR: [whereState('active', now), whereState('past_due', now)] }] };
+}
+
 export interface ReceiptView {
   id: string;
   number: string;

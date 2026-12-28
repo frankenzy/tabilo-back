@@ -3,7 +3,7 @@ import {
 } from '@nestjs/common';
 import { ApiOperation, ApiProperty, ApiPropertyOptional, ApiTags } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
-import { PaymentMethod, Prisma } from '@prisma/client';
+import { PaymentMethod, Prisma, type SubscriptionPayment } from '@prisma/client';
 import * as argon2 from 'argon2';
 import { Transform } from 'class-transformer';
 import { IsEmail, IsEnum, IsIn, IsInt, IsOptional, IsString, Matches, Max, MaxLength, Min, MinLength } from 'class-validator';
@@ -23,8 +23,8 @@ import { addMonths } from '../../commons/utils/months';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import { hashPassword } from '../auth/auth.service';
 import { canDiscount, ReferralsModule, ReferralsService } from '../referrals/referrals';
-import { SubscriptionModule, SubscriptionService, toReceiptView } from '../subscription/subscription';
-import { PlatformDashboardService } from './platform-dashboard';
+import { accountStateFor, ANY_PAYMENT, SubscriptionModule, SubscriptionService, toReceiptView, whereState } from '../subscription/subscription';
+import { limitUsage, PlatformDashboardService } from './platform-dashboard';
 import { PlatformFinanceController, PlatformFinanceService } from './platform-finance';
 import { adminOf, PLATFORM_COOKIE, PlatformGuard } from './platform-guard';
 import { PlatformReferralsController, PlatformReferralsService } from './platform-referrals';
@@ -103,6 +103,30 @@ export class ListTenantsQuery {
   q?: string;
 }
 
+const IS_OWNER = { memberships: { some: { role: { key: 'owner', tenantId: null } } } } satisfies Prisma.UserWhereInput;
+const PHONE_MIN_DIGITS = 6;
+
+/** Spec 065, R10 : nom du compte, propriétaire (nom, e-mail, téléphone) ou numéro de reçu. */
+function whereMatches(q: string): Prisma.TenantWhereInput {
+  const contains = (value: string) => ({ contains: value.replace(/[\\%_]/g, '\\$&'), mode: 'insensitive' as const });
+  const digits = q.replace(/\D/g, '').replace(/^(00)?225(?=\d{10}$)/, '');
+  const isPhone = /^[+\d\s().-]+$/.test(q) && digits.length >= PHONE_MIN_DIGITS;
+  const owner: Prisma.UserWhereInput[] = [
+    { email: contains(q) },
+    { AND: q.split(/\s+/).map((word) => ({ OR: [{ firstName: contains(word) }, { lastName: contains(word) }] })) },
+    ...(isPhone ? [{ phone: { contains: digits } }] : []),
+  ];
+  return { OR: [{ name: contains(q) }, { payments: { some: { number: contains(q) } } }, { users: { some: { ...IS_OWNER, OR: owner } } }] };
+}
+
+type DatedPayment = Pick<SubscriptionPayment, 'createdAt' | 'cancelledAt'>;
+const hasLaterPayment = (payment: DatedPayment, all: DatedPayment[]) => all.some((other) => !other.cancelledAt && other.createdAt > payment.createdAt);
+
+/** Spec 037, R5 : dernier paiement, l'échéance revient à sa valeur d'avant ; sinon, on retire la durée payée. */
+function dueWithout(payment: Pick<SubscriptionPayment, 'previousPaidUntil' | 'months'>, hasLater: boolean, paidUntil: Date): Date {
+  return hasLater ? addMonths(paidUntil, -payment.months) : payment.previousPaidUntil;
+}
+
 @Injectable()
 export class PlatformService {
   // Mêmes paramètres que les vrais comptes : le temps de réponse ne révèle pas si l'adresse existe.
@@ -163,19 +187,24 @@ export class PlatformService {
   }
 
   /** R3 : des chiffres agrégés seulement, jamais de commande, de carte ni de client. */
-  async listTenants(query: ListTenantsQuery) {
-    const tenants = await this.prisma.tenant.findMany({
-      where: {
-        accountState: query.state,
-        ...(query.q ? { name: { contains: query.q, mode: 'insensitive' as const } } : {}),
-      },
+  listTenants(query: ListTenantsQuery, now = new Date()) {
+    return this.summaries({ AND: [query.state ? whereState(query.state, now) : {}, query.q ? whereMatches(query.q) : {}] }, now);
+  }
+
+  private async summaries(where: Prisma.TenantWhereInput, now = new Date()) {
+    const found = await this.prisma.tenant.findMany({
+      where,
       orderBy: { paidUntil: 'asc' },
       take: 500,
       select: {
-        id: true, name: true, plan: true, accountState: true, paidUntil: true, manuallySuspended: true, createdAt: true,
-        closedAt: true, deleteAfter: true, erasedAt: true,
+        id: true, name: true, plan: true, paidUntil: true, manuallySuspended: true, createdAt: true,
+        closedAt: true, deleteAfter: true, erasedAt: true, payments: ANY_PAYMENT,
       },
     });
+    const tenants = found.map(({ payments, ...tenant }) => ({
+      ...tenant,
+      accountState: accountStateFor(tenant.paidUntil, now, payments.length > 0, tenant.manuallySuspended),
+    }));
     const ids = tenants.map((tenant) => tenant.id);
     if (ids.length === 0) return [];
     const plans = await this.catalog.all(tenants.map((tenant) => tenant.plan));
@@ -210,21 +239,22 @@ export class PlatformService {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id },
       select: {
-        id: true, name: true, plan: true, accountState: true, paidUntil: true, manuallySuspended: true, createdAt: true,
+        paidUntil: true,
         establishments: { where: { archivedAt: null }, select: { id: true, name: true, phone: true, address: true } },
         payments: { orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } },
         referral: { select: { status: true, discountRateBps: true, discountPaymentId: true, code: { select: { code: true } }, influencer: { select: { displayName: true } } } },
       },
     });
     if (!tenant) throw notFound('TENANT_NOT_FOUND', 'Compte introuvable.');
-    const [owners, log, [summary], plans] = await Promise.all([
+    const [owners, log, [summary], plans, usage] = await Promise.all([
       this.prisma.user.findMany({
-        where: { tenantId: id, memberships: { some: { role: { key: 'owner', tenantId: null } } } },
+        where: { tenantId: id, ...IS_OWNER },
         select: { id: true, firstName: true, lastName: true, email: true, phone: true, status: true },
       }),
       this.prisma.platformAuditLog.findMany({ where: { tenantId: id }, orderBy: { createdAt: 'desc' }, take: 50 }),
-      this.listTenants({}).then((list) => list.filter((row) => row.id === id)),
+      this.summaries({ id }),
       this.catalog.all(tenant.payments.map((payment) => payment.plan)),
+      limitUsage(this.prisma, { tenantId: id }),
     ]);
     const admins = new Map(
       (await this.prisma.platformAdmin.findMany({ where: { id: { in: [...new Set(log.map((entry) => entry.adminId))] } }, select: { id: true, name: true } })).map(
@@ -235,7 +265,11 @@ export class PlatformService {
       ...summary,
       establishmentsList: tenant.establishments,
       owners,
-      payments: tenant.payments.map((payment) => toReceiptView(payment, plans)),
+      usage: usage.get(id) ?? null,
+      payments: tenant.payments.map((payment) => ({
+        ...toReceiptView(payment, plans),
+        paidUntilIfCancelled: payment.cancelledAt ? null : dueWithout(payment, hasLaterPayment(payment, tenant.payments), tenant.paidUntil).toISOString(),
+      })),
       referral: tenant.referral && {
         code: tenant.referral.code.code,
         influencerName: tenant.referral.influencer.displayName,
@@ -387,8 +421,7 @@ export class PlatformService {
       if (current.cancelledAt) throw conflict('ALREADY_CANCELLED', 'Ce paiement est déjà annulé.');
       const [tenant] = await tx.$queryRaw<{ paidUntil: Date }[]>`SELECT "paidUntil" FROM "Tenant" WHERE id = ${current.tenantId}::uuid FOR UPDATE`;
       const later = await tx.subscriptionPayment.count({ where: { tenantId: current.tenantId, cancelledAt: null, createdAt: { gt: current.createdAt } } });
-      // Dernier paiement : l'échéance revient à sa valeur d'avant ; sinon, on retire la durée payée.
-      const paidUntil = later === 0 ? current.previousPaidUntil : addMonths(tenant.paidUntil, -current.months);
+      const paidUntil = dueWithout(current, later > 0, tenant.paidUntil);
       const cancelled = await tx.subscriptionPayment.update({
         where: { id: paymentId },
         data: { cancelledAt: new Date(), cancelReason: reason },
@@ -413,6 +446,7 @@ export class PlatformService {
     await this.prisma.$transaction(async (tx) => {
       const before = await tx.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, paidUntil: true, accountState: true, manuallySuspended: true } });
       if (!before) throw notFound('TENANT_NOT_FOUND', 'Compte introuvable.');
+      before.accountState = await this.subscriptions.refreshState(tx, tenantId);
       await work(tx, before);
       const state = await this.subscriptions.refreshState(tx, tenantId, new Date(), `platform.${action}`);
       const after = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true, paidUntil: true, manuallySuspended: true } });

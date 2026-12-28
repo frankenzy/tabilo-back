@@ -81,7 +81,8 @@ describe('Spec 051 — forfaits modifiables', () => {
   it('CA-051-02 — chaque formule affiche ses comptes, son revenu et sa dernière modification', async () => {
     const owner = await registerTenant(t, 'Forfait compte');
     await setPlan(owner, 'essentiel');
-    await t.prisma.tenant.updateMany({ where: { users: { some: { id: owner.userId } } }, data: { accountState: 'active' } });
+    const { tenantId } = await t.prisma.user.findUniqueOrThrow({ where: { id: owner.userId } });
+    await t.http.post(`/api/v1/platform/tenants/${tenantId}/payments`).set('Cookie', cookie).send({ listAmountMinor: 15_000, method: 'wave', months: 1, plan: 'essentiel' }).expect(201);
     const essentiel = await plan('essentiel');
     expect(essentiel.accounts).toBeGreaterThanOrEqual(1);
     expect(essentiel.mrrMinor % 15_000).toBe(0);

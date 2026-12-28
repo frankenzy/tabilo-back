@@ -177,7 +177,7 @@ describe('Specs 034 à 037 — abonnements', () => {
   it('CA-036-01 — liste des comptes, filtre « En retard »', async () => {
     const owner = await registerTenant(t, unique('Retard'));
     const id = (await tenantOf(owner)).id;
-    await t.prisma.tenant.update({ where: { id }, data: { accountState: 'past_due' } });
+    await t.prisma.tenant.update({ where: { id }, data: { paidUntil: new Date(Date.now() - DAY) } });
     const list = (await platform('get', '/tenants').query({ state: 'past_due' }).expect(200)).body as { id: string; accountState: string; planName: string }[];
     expect(list.every((row) => row.accountState === 'past_due')).toBe(true);
     expect(list.find((row) => row.id === id)).toMatchObject({ planName: 'Pro', accountState: 'past_due' });

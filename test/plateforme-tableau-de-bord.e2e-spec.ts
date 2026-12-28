@@ -42,13 +42,18 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
   const platform = (method: 'get' | 'post', path: string) => t.http[method](`/api/v1/platform${path}`).set('Cookie', cookie);
   const dashboard = async () => (await platform('get', '/dashboard').expect(200)).body as Dashboard;
   const tenantIdOf = async (account: Account) => (await t.prisma.tenant.findFirstOrThrow({ where: { users: { some: { id: account.userId } } } })).id;
-  const setTenant = async (account: Account, data: { plan?: 'essentiel' | 'pro' | 'premium'; accountState?: 'trial' | 'active' | 'past_due' | 'suspended'; paidUntil?: Date }) => {
+  const setTenant = async (account: Account, data: { plan?: 'essentiel' | 'pro' | 'premium'; manuallySuspended?: boolean; paidUntil?: Date }) => {
     const id = await tenantIdOf(account);
     await t.prisma.tenant.update({ where: { id }, data });
     return id;
   };
   const pay = (tenantId: string, amountMinor: number, method = 'wave') =>
     platform('post', `/tenants/${tenantId}/payments`).send({ listAmountMinor: amountMinor, method, months: 1, plan: 'pro' }).expect(201);
+  const payingTenant = async (name: string, data: Parameters<typeof setTenant>[1]) => {
+    const owner = await registerTenant(t, name);
+    await pay(await tenantIdOf(owner), 35_000);
+    return setTenant(owner, data);
+  };
   const sum = (values: number[]) => values.reduce((total, value) => total + value, 0);
 
   async function placeOrder(owner: Account): Promise<string> {
@@ -61,10 +66,10 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
 
   it('CA-050-01 — le revenu mensuel récurrent compte les comptes actifs et en retard', async () => {
     const before = await dashboard();
-    await setTenant(await registerTenant(t, 'Mrr actif'), { plan: 'pro', accountState: 'active' });
-    await setTenant(await registerTenant(t, 'Mrr retard'), { plan: 'essentiel', accountState: 'past_due' });
-    await setTenant(await registerTenant(t, 'Mrr essai'), { plan: 'premium', accountState: 'trial' });
-    await setTenant(await registerTenant(t, 'Mrr suspendu'), { plan: 'pro', accountState: 'suspended' });
+    await payingTenant('Mrr actif', { plan: 'pro' });
+    await payingTenant('Mrr retard', { plan: 'essentiel', paidUntil: new Date(Date.now() - DAY) });
+    await setTenant(await registerTenant(t, 'Mrr essai'), { plan: 'premium' });
+    await payingTenant('Mrr suspendu', { plan: 'pro', manuallySuspended: true });
     const after = await dashboard();
     const price = async (key: 'pro' | 'essentiel') => (await t.prisma.planDefinition.findUniqueOrThrow({ where: { key } })).monthlyPriceMinor;
     expect(after.revenue.mrrMinor - before.revenue.mrrMinor).toBe((await price('pro')) + (await price('essentiel')));
@@ -120,7 +125,9 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
     expect(after.accounts.newThisMonth - before.accounts.newThisMonth).toBe(3);
     expect(after.accounts.lostThisMonth - before.accounts.lostThisMonth).toBe(1);
 
-    before = after;
+    // Des comptes échus d'autres suites passeraient d'état pendant la mesure.
+    await t.app.get(SubscriptionService).sweep();
+    before = await dashboard();
     const trials = await Promise.all(['Essai 1', 'Essai 2', 'Essai 3', 'Essai 4'].map(async (name) => tenantIdOf(await registerTenant(t, name))));
     for (const tenantId of trials.slice(0, 3)) await pay(tenantId, 35_000);
     await t.prisma.tenant.update({ where: { id: trials[3] }, data: { paidUntil: new Date(Date.now() - DAY) } });
@@ -132,7 +139,7 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
   });
 
   it('CA-050-06 — « À traiter » : retard d’abord, essai, inactivité, limite ; jamais un compte suspendu', async () => {
-    const late = await setTenant(await registerTenant(t, 'En retard'), { accountState: 'past_due', paidUntil: new Date(Date.now() - 3 * DAY) });
+    const late = await payingTenant('En retard', { paidUntil: new Date(Date.now() - 3 * DAY) });
     const ending = await setTenant(await registerTenant(t, 'Fin essai'), { paidUntil: new Date(Date.now() + 3 * DAY) });
     const sleepyOwner = await registerTenant(t, 'Endormi');
     const order = await placeOrder(sleepyOwner);
@@ -141,7 +148,7 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
     const fullOwner = await registerTenant(t, 'Presque plein');
     const full = await setTenant(fullOwner, { plan: 'essentiel' });
     for (let index = 0; index < 12; index += 1) await createTable(t, fullOwner);
-    const suspended = await setTenant(await registerTenant(t, 'Suspendu'), { accountState: 'suspended', paidUntil: new Date(Date.now() - 3 * DAY) });
+    const suspended = await setTenant(await registerTenant(t, 'Suspendu'), { manuallySuspended: true, paidUntil: new Date(Date.now() - 3 * DAY) });
 
     const { todo } = await dashboard();
     const mine = todo.filter((item) => [late, ending, sleepy, full, suspended].includes(item.tenantId));
@@ -153,11 +160,12 @@ describe('Spec 050 — tableau de bord de la plateforme', () => {
     expect(mine[0].tenantId).toBe(late);
   });
 
-  it('CA-050-07 — le téléphone de l’établissement sert au contact, absent sans numéro', async () => {
+  it('CA-050-07 — sans téléphone du responsable, celui de l’établissement sert au contact ; absent sans numéro', async () => {
     const withPhone = await registerTenant(t, 'Avec numero');
     await t.http.patch(withPhone.base).set(withPhone.auth).send({ phone: '07 07 07 07 07' }).expect(200);
     const a = await setTenant(withPhone, { paidUntil: new Date(Date.now() + 2 * DAY) });
     const b = await setTenant(await registerTenant(t, 'Sans numero'), { paidUntil: new Date(Date.now() + 2 * DAY) });
+    await t.prisma.user.updateMany({ where: { tenantId: { in: [a, b] } }, data: { phone: null } });
     const { todo } = await dashboard();
     expect(todo.find((item) => item.tenantId === a)?.phone).toBe('07 07 07 07 07');
     expect(todo.find((item) => item.tenantId === b)?.phone).toBeNull();

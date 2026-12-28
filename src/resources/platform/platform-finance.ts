@@ -10,6 +10,7 @@ import { PlanCatalogService } from '../../commons/services/plan-catalog.service'
 import { conflict, notFound, unprocessable } from '../../commons/utils/errors';
 import { xlsx, type Cell } from '../../commons/utils/xlsx';
 import { IMAGE_SIGNATURES } from '../menu/menu.service';
+import { accountStateFor, ANY_PAYMENT, whereState } from '../subscription/subscription';
 import { adminOf, PlatformGuard } from './platform-guard';
 
 const DAY_MS = 86_400_000;
@@ -536,11 +537,11 @@ export class PlatformFinanceService {
           closedAt: null,
           erasedAt: null,
           OR: [
-            { accountState: { in: ['active', 'trial'] }, paidUntil: { gte: now, lte: new Date(now.getTime() + RECEIVABLE_DAYS * DAY_MS) } },
-            { accountState: 'past_due' },
+            { manuallySuspended: false, paidUntil: { gte: now, lte: new Date(now.getTime() + RECEIVABLE_DAYS * DAY_MS) } },
+            whereState('past_due', now),
           ],
         },
-        select: { id: true, name: true, plan: true, accountState: true, paidUntil: true },
+        select: { id: true, name: true, plan: true, paidUntil: true, manuallySuspended: true, payments: ANY_PAYMENT },
         orderBy: { paidUntil: 'asc' },
       }),
       this.catalog.all(),
@@ -548,7 +549,7 @@ export class PlatformFinanceService {
     const rows = tenants.map((tenant) => ({
       tenantId: tenant.id,
       name: tenant.name,
-      state: tenant.accountState,
+      state: accountStateFor(tenant.paidUntil, now, tenant.payments.length > 0, tenant.manuallySuspended),
       plan: tenant.plan,
       planName: plans[tenant.plan]?.name ?? tenant.plan,
       dueAt: tenant.paidUntil.toISOString(),

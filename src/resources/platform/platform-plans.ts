@@ -7,6 +7,7 @@ import { FEATURE_LABELS, MAX_PLANS, type PlanDefinition, type PlanFeature, type 
 import { PrismaService, type Tx } from '../../commons/prisma/prisma.service';
 import { byPrice, PlanCatalogService, toPlanDefinition } from '../../commons/services/plan-catalog.service';
 import { conflict, notFound, unprocessable } from '../../commons/utils/errors';
+import { wherePaying } from '../subscription/subscription';
 import { limitUsage, type LimitUsage } from './platform-dashboard';
 
 const FEATURES = Object.keys(FEATURE_LABELS) as PlanFeature[];
@@ -69,6 +70,8 @@ interface LimitCheck {
   after: number | null;
 }
 
+const accountsOf = (groups: { plan: PlanKey; _count: { _all: number } }[], plan: PlanKey) => groups.find((group) => group.plan === plan)?._count._all ?? 0;
+
 /** Spec 051 : consulter et modifier le catalogue des formules depuis la console. */
 @Injectable()
 export class PlatformPlansService {
@@ -79,9 +82,10 @@ export class PlatformPlansService {
 
   /** P1, CA-051-02 : chaque formule, ses comptes, sa part du revenu mensuel récurrent, sa dernière modification. */
   async list() {
-    const [rows, counts, everyTenant, everyPayment] = await Promise.all([
+    const [rows, open, paying, everyTenant, everyPayment] = await Promise.all([
       this.prisma.planDefinition.findMany(),
-      this.prisma.tenant.groupBy({ by: ['plan', 'accountState'], where: { closedAt: null, erasedAt: null }, _count: { _all: true } }),
+      this.prisma.tenant.groupBy({ by: ['plan'], where: { closedAt: null, erasedAt: null }, _count: { _all: true } }),
+      this.prisma.tenant.groupBy({ by: ['plan'], where: wherePaying(new Date()), _count: { _all: true } }),
       this.prisma.tenant.groupBy({ by: ['plan'], _count: { _all: true } }),
       this.prisma.subscriptionPayment.groupBy({ by: ['plan'], _count: { _all: true } }),
     ]);
@@ -92,8 +96,6 @@ export class PlatformPlansService {
     });
     const editorName = new Map(editors.map((admin) => [admin.id, admin.name]));
     const plans = byPrice(rows).map((row) => {
-      const mine = counts.filter((count) => count.plan === row.key);
-      const paying = mine.filter((count) => count.accountState === 'active' || count.accountState === 'past_due').reduce((sum, count) => sum + count._count._all, 0);
       return {
         ...toPlanDefinition(row),
         version: row.version,
@@ -103,8 +105,8 @@ export class PlatformPlansService {
         createdBy: row.createdById ? (editorName.get(row.createdById) ?? null) : null,
         // Spec 053, R7 : comptes fermés et paiements annulés compris, comme le refus de `remove`.
         deletable: !row.isTrial && !referenced.has(row.key),
-        accounts: mine.reduce((sum, count) => sum + count._count._all, 0),
-        mrrMinor: paying * row.monthlyPriceMinor,
+        accounts: accountsOf(open, row.key),
+        mrrMinor: accountsOf(paying, row.key) * row.monthlyPriceMinor,
       };
     });
     return { plans, features: FEATURES.map((key) => ({ key, label: FEATURE_LABELS[key] })) };
@@ -113,7 +115,7 @@ export class PlatformPlansService {
   /** R8 : l'effet du changement, avant de l'enregistrer. */
   async preview(key: PlanKey, values: PlanValuesDto) {
     const current = await this.current(key);
-    const usage = await limitUsage(this.prisma, key);
+    const usage = await limitUsage(this.prisma, { plan: key });
     const checks: LimitCheck[] = [
       { kind: 'establishments', field: 'establishments', before: current.limits.establishments, after: values.maxEstablishments },
       { kind: 'tables', field: 'maxTables', before: current.limits.tablesPerEstablishment, after: values.maxTablesPerEstablishment },
