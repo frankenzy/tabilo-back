@@ -1,13 +1,15 @@
 import { Controller, Get, Injectable, Module, Param, ParseUUIDPipe } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { AccountState, PaymentMethod, Prisma, Referral } from '@prisma/client';
 import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanCatalog, type PlanKey } from '../../commons/constants/plans';
-import { AllowSuspended, CurrentScope } from '../../commons/decorators';
+import { AllowSuspended, CurrentScope, Public } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
 import { PlanCatalogService } from '../../commons/services/plan-catalog.service';
 import type { Scope } from '../../commons/types';
 import { forbidden, notFound } from '../../commons/utils/errors';
+import { rateLimit } from '../../commons/utils/rate-limit';
 import { canDiscount } from '../referrals/referrals';
 
 const DAY_MS = 86_400_000;
@@ -217,5 +219,25 @@ export class SubscriptionController {
   }
 }
 
-@Module({ controllers: [SubscriptionController], providers: [SubscriptionService], exports: [SubscriptionService] })
+@ApiTags('Formules')
+@Public()
+@Controller({ path: 'plans', version: '1' })
+export class PublicPlansController {
+  constructor(private readonly catalog: PlanCatalogService) {}
+
+  @Get()
+  @Throttle(rateLimit(60, 60_000))
+  @ApiOperation({ summary: 'Spec 066, R5 : les formules montrées sur la page publique' })
+  async list() {
+    const plans = await this.catalog.ordered();
+    return plans.map(({ name, monthlyPriceMinor, limits, features }) => ({
+      name,
+      monthlyPriceMinor,
+      limits,
+      features: features.map((feature) => FEATURE_LABELS[feature]),
+    }));
+  }
+}
+
+@Module({ controllers: [SubscriptionController, PublicPlansController], providers: [SubscriptionService], exports: [SubscriptionService] })
 export class SubscriptionModule {}

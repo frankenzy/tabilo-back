@@ -123,7 +123,7 @@ describe('Spec 065 — console de la plateforme', () => {
   });
 
   it('CA-065-09 — un compte se retrouve par nom, propriétaire, téléphone ou reçu', async () => {
-    const owner = await registerTenant(t, 'Recherche');
+    const owner = await registerTenant(t, unique('Recherche'));
     const id = await tenantIdOf(owner);
     await registerTenant(t, 'Voisin');
     const digits = String(Date.now()).slice(-8);
