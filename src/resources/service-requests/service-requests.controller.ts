@@ -65,7 +65,7 @@ export class ServiceRequestsController {
   @Post(':id/prepare')
   @HttpCode(200)
   @RequirePermissions('requests.handle')
-  @ApiOperation({ summary: 'Préparer une commande : accepter et démarrer en un geste (spec 007)' })
+  @ApiOperation({ summary: 'Prendre une commande ou une demande : accepter et démarrer en un geste (specs 007, 029 et 062)' })
   prepare(@CurrentScope() scope: Scope, @Param('id', ParseUUIDPipe) id: string) {
     return this.requests.prepare(scope, id);
   }

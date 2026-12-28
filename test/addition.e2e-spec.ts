@@ -88,7 +88,7 @@ describe('Spec 028 — l’addition', () => {
     const guest = await openSession(t, table.code);
     await order(guest, 1, 'served');
     const id = (await askBill(guest).expect(200)).body.request.id as string;
-    for (const action of ['accept', 'start', 'resolve']) {
+    for (const action of ['accept', 'start', 'prepare', 'resolve']) {
       expect((await act(id, action).expect(409)).body.code).toBe('BILL_SETTLE_ONLY');
     }
     const cancel = await t.http.post(`/api/v1/guest/requests/${id}/cancel`).set(guest.headers).send({});

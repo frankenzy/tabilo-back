@@ -411,23 +411,18 @@ export class ServiceRequestsService {
 
   /**
    * Spec 007 : « Préparer » accepte et démarre une commande en un seul geste.
+   * Spec 029, R7 et spec 062, R8 : « J'y vais » prend un appel, un message ou une demande de service de la même façon.
    * Depuis « en attente » (auto-affectation), ou depuis « affectée » / « acceptée » par soi.
    */
   async prepare(scope: Scope, id: string): Promise<RequestView> {
     return this.mutate(scope, id, async (tx, current) => {
-      if (current.totalMinor === null) {
-        // Spec 029, R7 : « J'y vais » prend un appel ou un message de la même façon.
-        const type = await tx.requestType.findUnique({ where: { id: current.requestTypeId }, select: { kind: true } });
-        if (type?.kind !== 'call' && type?.kind !== 'message') {
-          throw unprocessable('NOT_AN_ORDER', "Seule une commande se prépare depuis l'écran « Commandes ».");
-        }
-      }
+      await this.assertNotBill(tx, current);
       const takenByOther = current.assigneeId !== null && current.assigneeId !== scope.userId;
       if (takenByOther || !['pending', 'assigned', 'accepted'].includes(current.status)) {
         const holder = current.assigneeId
           ? await tx.user.findUnique({ where: { id: current.assigneeId }, select: { firstName: true } })
           : null;
-        throw conflict('ALREADY_TAKEN', holder ? `Déjà prise par ${holder.firstName}.` : `Action impossible : la commande est ${STATUS_LABELS[current.status]}.`);
+        throw conflict('ALREADY_TAKEN', holder ? `Déjà prise par ${holder.firstName}.` : `Action impossible : la demande est ${STATUS_LABELS[current.status]}.`);
       }
       let request = current;
       if (request.status === 'pending') {

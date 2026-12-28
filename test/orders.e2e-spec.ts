@@ -142,12 +142,15 @@ describe('Spec 007 — écran Commandes', () => {
     await act(koffi, started, 'resolve').expect(200);
   });
 
-  it('CA-007-02 — « Préparer » refuse une demande qui n’est pas une commande', async () => {
+  it('CA-062-08, 09 — « J’y vais » prend une demande d’eau en un geste ; le second serveur voit « Déjà prise par Koffi »', async () => {
     const guest = await openSession(t, code);
-    // Spec 029 : l'appel (typeIds[0]) se prend aussi par « J'y vais » ; « De l'eau » reste une simple demande de service.
-    const res = await t.http.post('/api/v1/guest/requests').set(guest.headers).send({ requestTypeId: guest.typeIds[1] }).expect(200);
-    const refused = await act(koffi, res.body.request.id as string, 'prepare').expect(422);
-    expect(refused.body.code).toBe('NOT_AN_ORDER');
+    const created = await t.http.post('/api/v1/guest/requests').set(guest.headers).send({ requestTypeId: guest.typeIds[1] }).expect(200);
+    const id = created.body.request.id as string;
+    expect(created.body.request.type.kind).toBe('service');
+    const taken = await act(koffi, id, 'prepare').expect(200);
+    expect(taken.body).toMatchObject({ status: 'in_progress', assignee: { id: koffi.userId } });
+    expect((await act(fatou, id, 'prepare').expect(409)).body.message).toBe('Déjà prise par Koffi.');
+    expect((await act(koffi, id, 'resolve').expect(200)).body.status).toBe('resolved');
   });
 
   it('CA-012-05 — « Souvent pris avec » part désactivé, se règle par la gérante, jamais par un serveur', async () => {
