@@ -66,13 +66,13 @@ export class PlatformDashboardService {
     const monthStart = startOfMonth(now);
     const rows = await this.prisma.tenant.findMany({
       where: { closedAt: null, erasedAt: null },
-      select: { id: true, name: true, plan: true, paidUntil: true, createdAt: true, manuallySuspended: true, payments: ANY_PAYMENT },
+      select: { id: true, name: true, plan: true, paidUntil: true, createdAt: true, manuallySuspended: true, eventMode: true, payments: ANY_PAYMENT },
     });
-    const tenants = rows.map(({ payments, manuallySuspended, ...tenant }) => {
+    const tenants = rows.map(({ payments, manuallySuspended, eventMode, ...tenant }) => {
       const hasPaid = payments.length > 0;
-      return { ...tenant, hasPaid, state: accountStateFor(tenant.paidUntil, now, hasPaid, manuallySuspended) };
+      return { ...tenant, hasPaid, state: accountStateFor(tenant.paidUntil, now, hasPaid, manuallySuspended, eventMode) };
     });
-    const [plans, revenue, lostThisMonth, conversion, stats, usage, recentActivity, payoutsToApprove] = await Promise.all([
+    const [plans, revenue, lostThisMonth, conversion, stats, usage, recentActivity, payoutsToApprove, eventPassesToConfirm] = await Promise.all([
       this.catalog.all(tenants.map((tenant) => tenant.plan)),
       this.revenue(now),
       this.lostSince(monthStart),
@@ -81,6 +81,7 @@ export class PlatformDashboardService {
       this.usage(now),
       this.recentActivity(),
       this.payoutsToApprove(),
+      this.prisma.eventPass.count({ where: { confirmedAt: null, cancelledAt: null } }),
     ]);
 
     const byState: Record<AccountState, number> = { trial: 0, active: 0, past_due: 0, suspended: 0 };
@@ -106,6 +107,7 @@ export class PlatformDashboardService {
       },
       todo: this.todo(tenants, stats, plans, now),
       payoutsToApprove,
+      eventPassesToConfirm,
       usage,
       recentActivity,
     };
@@ -144,7 +146,7 @@ export class PlatformDashboardService {
     const [row] = await this.prisma.$queryRaw<{ count: number }[]>`
       SELECT count(*)::int AS count FROM "Tenant" t
       WHERE t."closedAt" >= ${monthStart}
-         OR (t."closedAt" IS NULL AND t."erasedAt" IS NULL AND t."accountState" = 'suspended' AND EXISTS (
+         OR (t."closedAt" IS NULL AND t."erasedAt" IS NULL AND NOT t."eventMode" AND t."accountState" = 'suspended' AND EXISTS (
               SELECT 1 FROM "AuditLog" a
               WHERE a."tenantId" = t.id AND a.action = 'subscription.state_changed'
                 AND a.metadata->>'to' = 'suspended' AND a."createdAt" >= ${monthStart}))`;
@@ -157,10 +159,10 @@ export class PlatformDashboardService {
     const [row] = await this.prisma.$queryRaw<{ ended: number; converted: number }[]>`
       SELECT count(*)::int AS ended,
         count(*) FILTER (WHERE EXISTS (
-          SELECT 1 FROM "SubscriptionPayment" p WHERE p."tenantId" = ended."tenantId" AND p."cancelledAt" IS NULL))::int AS converted
+          SELECT 1 FROM "SubscriptionPayment" p WHERE p."tenantId" = ended."tenantId" AND p."cancelledAt" IS NULL AND p."eventPassId" IS NULL))::int AS converted
       FROM (
         SELECT DISTINCT a."tenantId" FROM "AuditLog" a
-        JOIN "Tenant" t ON t.id = a."tenantId" AND t."closedAt" IS NULL AND t."erasedAt" IS NULL
+        JOIN "Tenant" t ON t.id = a."tenantId" AND t."closedAt" IS NULL AND t."erasedAt" IS NULL AND NOT t."eventMode"
         WHERE a.action = 'subscription.state_changed' AND a.metadata->>'from' = 'trial' AND a."createdAt" >= ${since}
       ) ended`;
     return row;

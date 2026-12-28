@@ -275,7 +275,7 @@ export class PlatformReferralsService {
       await this.prisma.$transaction(async (tx) => {
         const code = await this.referrals.findValidCode(tx, dto.code);
         if (!code) throw unprocessable('CODE_INVALID', 'Ce code n’est pas valide.');
-        const pastPayments = await tx.subscriptionPayment.count({ where: { tenantId: dto.tenantId, cancelledAt: null } });
+        const pastPayments = await tx.subscriptionPayment.count({ where: { tenantId: dto.tenantId, cancelledAt: null, eventPassId: null } });
         await this.referrals.create(tx, dto.tenantId, code, 'admin', { withoutDiscount: pastPayments > 0 });
         await logPlatform(tx, adminId, 'attached', { code: code.code }, dto.reason, dto.tenantId);
       });

@@ -47,6 +47,8 @@ export interface MeView {
     plan: PlanKey;
     planName: string;
     state: AccountState;
+    /** Spec 069 : le compte vit de pass d'événement. */
+    eventMode: boolean;
     paidUntil: string;
     graceUntil: string;
     features: PlanFeature[];
@@ -234,7 +236,7 @@ export class AuthService {
     const row = await this.prisma.user.findUniqueOrThrow({
       where: { id: user.id },
       include: {
-        tenant: { select: { id: true, name: true, plan: true, accountState: true, paidUntil: true, termsVersion: true } },
+        tenant: { select: { id: true, name: true, plan: true, accountState: true, eventMode: true, manuallySuspended: true, paidUntil: true, termsVersion: true } },
         memberships: {
           where: { establishment: { archivedAt: null } },
           include: {
@@ -264,11 +266,12 @@ export class AuthService {
       // Spec 034 et 035 : formule, état et échéance, pour les cadenas et les bandeaux.
       account: {
         plan: row.tenant.plan,
-        planName: plan.name,
+        planName: row.tenant.eventMode ? 'Pass Événement' : plan.name,
         state: row.tenant.accountState,
+        eventMode: row.tenant.eventMode && !row.tenant.manuallySuspended,
         paidUntil: row.tenant.paidUntil.toISOString(),
         graceUntil: new Date(row.tenant.paidUntil.getTime() + GRACE_DAYS * 86_400_000).toISOString(),
-        features: plan.features,
+        features: row.tenant.eventMode ? [] : plan.features,
         featurePlans,
         contact: TABILO_WHATSAPP,
         // Spec 041, R2 : une nouvelle version s'affiche au propriétaire, qui l'accepte pour continuer.

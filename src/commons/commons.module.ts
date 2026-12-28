@@ -4,6 +4,7 @@ import { APP_ENV, AppEnv, loadEnv } from './config/env';
 import { PrismaService } from './prisma/prisma.service';
 import { RedisService } from './redis/redis.service';
 import { AuditService } from './services/audit.service';
+import { EventAccessService } from './services/event-access.service';
 import { PlanCatalogService } from './services/plan-catalog.service';
 import { PlanService } from './services/plan.service';
 
@@ -26,9 +27,10 @@ import { PlanService } from './services/plan.service';
     PrismaService,
     RedisService,
     AuditService,
+    EventAccessService,
     PlanCatalogService,
     PlanService,
   ],
-  exports: [APP_ENV, PrismaService, RedisService, AuditService, PlanCatalogService, PlanService, JwtModule],
+  exports: [APP_ENV, PrismaService, RedisService, AuditService, EventAccessService, PlanCatalogService, PlanService, JwtModule],
 })
 export class CommonsModule {}

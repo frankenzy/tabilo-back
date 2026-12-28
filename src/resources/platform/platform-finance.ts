@@ -10,7 +10,7 @@ import { PlanCatalogService } from '../../commons/services/plan-catalog.service'
 import { conflict, notFound, unprocessable } from '../../commons/utils/errors';
 import { xlsx, type Cell } from '../../commons/utils/xlsx';
 import { IMAGE_SIGNATURES } from '../menu/menu.service';
-import { accountStateFor, ANY_PAYMENT, whereState } from '../subscription/subscription';
+import { accountStateFor, ANY_PAYMENT, RECEIPT_INCLUDE, whereState } from '../subscription/subscription';
 import { adminOf, PlatformGuard } from './platform-guard';
 
 const DAY_MS = 86_400_000;
@@ -247,16 +247,16 @@ export class PlatformFinanceService {
     const chart = parsePeriod(period.chartMonths[0]);
     const from = new Date(Math.min(period.start.getTime(), chart.start.getTime()));
     const [payments, entries, balances, receivables] = await Promise.all([
-      this.prisma.subscriptionPayment.findMany({ where: { cancelledAt: null, createdAt: { gte: from, lt: period.end } }, select: { amountMinor: true, createdAt: true } }),
+      this.prisma.subscriptionPayment.findMany({ where: { cancelledAt: null, createdAt: { gte: from, lt: period.end } }, select: { amountMinor: true, createdAt: true, eventPassId: true } }),
       this.prisma.financeEntry.findMany({ where: { cancelledAt: null, date: { gte: from, lt: period.end } }, select: { kind: true, category: true, amountMinor: true, date: true } }),
       this.balances(now),
       this.receivables(now),
     ]);
-    const byMonth = new Map([...new Set([...period.months, ...period.chartMonths])].map((month) => [month, { subscriptionsMinor: 0, otherMinor: 0, spentMinor: 0 }]));
+    const byMonth = new Map([...new Set([...period.months, ...period.chartMonths])].map((month) => [month, { subscriptionsMinor: 0, eventsMinor: 0, otherMinor: 0, spentMinor: 0 }]));
     const byCategory = new Map<FinanceCategory, number>();
     for (const payment of payments) {
       const row = byMonth.get(monthKey(payment.createdAt));
-      if (row) row.subscriptionsMinor += payment.amountMinor;
+      if (row) row[payment.eventPassId ? 'eventsMinor' : 'subscriptionsMinor'] += payment.amountMinor;
     }
     for (const entry of entries) {
       const row = byMonth.get(monthKey(entry.date));
@@ -268,18 +268,20 @@ export class PlatformFinanceService {
         row.otherMinor += entry.amountMinor;
       }
     }
-    const sum = (field: 'subscriptionsMinor' | 'otherMinor' | 'spentMinor') => period.months.reduce((total, month) => total + byMonth.get(month)![field], 0);
+    const sum = (field: 'subscriptionsMinor' | 'eventsMinor' | 'otherMinor' | 'spentMinor') => period.months.reduce((total, month) => total + byMonth.get(month)![field], 0);
     const subscriptionsMinor = sum('subscriptionsMinor');
+    const eventsMinor = sum('eventsMinor');
     const otherMinor = sum('otherMinor');
     const spentMinor = sum('spentMinor');
+    const totalMinor = subscriptionsMinor + eventsMinor + otherMinor;
     return {
       period: period.key,
-      collected: { subscriptionsMinor, otherMinor, totalMinor: subscriptionsMinor + otherMinor },
+      collected: { subscriptionsMinor, eventsMinor, otherMinor, totalMinor },
       spentMinor,
-      resultMinor: subscriptionsMinor + otherMinor - spentMinor,
+      resultMinor: totalMinor - spentMinor,
       months: period.chartMonths.map((month) => {
         const row = byMonth.get(month)!;
-        const collectedMinor = row.subscriptionsMinor + row.otherMinor;
+        const collectedMinor = row.subscriptionsMinor + row.eventsMinor + row.otherMinor;
         return { month, collectedMinor, spentMinor: row.spentMinor, resultMinor: collectedMinor - row.spentMinor };
       }),
       byCategory: [...byCategory]
@@ -316,12 +318,12 @@ export class PlatformFinanceService {
     };
   }
 
-  /** R15 : paiements d'abonnement de la période ; chacun mène au compte et à son reçu. */
+  /** R15 : paiements d'abonnement et de pass de la période ; chacun mène au compte et à son reçu. */
   async payments(query: PaymentsQuery) {
     const period = parsePeriod(query.period);
     const rows = await this.prisma.subscriptionPayment.findMany({
       where: { createdAt: { gte: period.start, lt: period.end }, ...(query.account && { method: query.account }) },
-      include: { tenant: { select: { name: true } } },
+      include: RECEIPT_INCLUDE,
       orderBy: { createdAt: 'desc' },
     });
     return {
@@ -334,6 +336,7 @@ export class PlatformFinanceService {
         account: row.method,
         plan: row.plan,
         months: row.months,
+        eventPassName: row.eventPass?.name ?? null,
         createdAt: row.createdAt.toISOString(),
         cancelledAt: row.cancelledAt?.toISOString() ?? null,
         cancelReason: row.cancelReason,
@@ -537,7 +540,7 @@ export class PlatformFinanceService {
           closedAt: null,
           erasedAt: null,
           OR: [
-            { manuallySuspended: false, paidUntil: { gte: now, lte: new Date(now.getTime() + RECEIVABLE_DAYS * DAY_MS) } },
+            { manuallySuspended: false, eventMode: false, paidUntil: { gte: now, lte: new Date(now.getTime() + RECEIVABLE_DAYS * DAY_MS) } },
             whereState('past_due', now),
           ],
         },
@@ -585,7 +588,7 @@ export class PlatformFinanceService {
           rows: [
             ['Date', 'Nature', 'Compte client ou libellé', 'Reçu', 'Caisse', 'Montant (F CFA)', 'État', 'Motif d’annulation'],
             ...payments.map((payment): Cell[] => [
-              dayKey(payment.createdAt), 'Abonnement', payment.tenant.name, payment.number, ACCOUNT_LABELS[payment.method], payment.amountMinor, state(payment.cancelledAt), payment.cancelReason,
+              dayKey(payment.createdAt), payment.eventPassId ? 'Pass Événement' : 'Abonnement', payment.tenant.name, payment.number, ACCOUNT_LABELS[payment.method], payment.amountMinor, state(payment.cancelledAt), payment.cancelReason,
             ]),
             ...incomes.map((entry): Cell[] => [
               dayKey(entry.date), CATEGORY_LABELS[entry.category], entry.label, null, ACCOUNT_LABELS[entry.account], entry.amountMinor, state(entry.cancelledAt), entry.cancelReason,
@@ -615,9 +618,9 @@ export class PlatformFinanceService {
         {
           name: 'Récapitulatif',
           rows: [
-            ['Mois', 'Abonnements', 'Autres recettes', ...EXPENSE_CATEGORIES.map((category) => CATEGORY_LABELS[category]), 'Dépensé', 'Résultat'],
+            ['Mois', 'Abonnements', 'Pass Événement', 'Autres recettes', ...EXPENSE_CATEGORIES.map((category) => CATEGORY_LABELS[category]), 'Dépensé', 'Résultat'],
             ...recap,
-            ['Total', overview.collected.subscriptionsMinor, overview.collected.otherMinor, ...EXPENSE_CATEGORIES.map(() => null), overview.spentMinor, overview.resultMinor],
+            ['Total', overview.collected.subscriptionsMinor, overview.collected.eventsMinor, overview.collected.otherMinor, ...EXPENSE_CATEGORIES.map(() => null), overview.spentMinor, overview.resultMinor],
             [],
             [`Soldes des caisses au ${balanceDate}`],
             ...balances.accounts.map((row): Cell[] => [ACCOUNT_LABELS[row.account], row.balanceMinor]),
@@ -634,18 +637,21 @@ export class PlatformFinanceService {
   private async monthlyRecap(period: Period): Promise<Cell[][]> {
     const inPeriod = { gte: period.start, lt: period.end };
     const [payments, entries] = await Promise.all([
-      this.prisma.subscriptionPayment.findMany({ where: { cancelledAt: null, createdAt: inPeriod }, select: { amountMinor: true, createdAt: true } }),
+      this.prisma.subscriptionPayment.findMany({ where: { cancelledAt: null, createdAt: inPeriod }, select: { amountMinor: true, createdAt: true, eventPassId: true } }),
       this.prisma.financeEntry.findMany({ where: { cancelledAt: null, date: inPeriod }, select: { kind: true, category: true, amountMinor: true, date: true } }),
     ]);
     return period.months.map((month) => {
-      const subscriptions = payments.filter((payment) => monthKey(payment.createdAt) === month).reduce((sum, payment) => sum + payment.amountMinor, 0);
+      const monthPayments = payments.filter((payment) => monthKey(payment.createdAt) === month);
+      const total = (rows: typeof payments) => rows.reduce((sum, payment) => sum + payment.amountMinor, 0);
+      const subscriptions = total(monthPayments.filter((payment) => !payment.eventPassId));
+      const events = total(monthPayments.filter((payment) => payment.eventPassId));
       const monthEntries = entries.filter((entry) => monthKey(entry.date) === month);
       const other = monthEntries.filter((entry) => entry.kind === 'income' && entry.category !== 'contribution').reduce((sum, entry) => sum + entry.amountMinor, 0);
       const spentBy = EXPENSE_CATEGORIES.map((category) =>
         monthEntries.filter((entry) => entry.kind === 'expense' && entry.category === category).reduce((sum, entry) => sum + entry.amountMinor, 0),
       );
       const spent = spentBy.reduce((sum, amount) => sum + amount, 0);
-      return [month, subscriptions, other, ...spentBy, spent, subscriptions + other - spent];
+      return [month, subscriptions, events, other, ...spentBy, spent, subscriptions + events + other - spent];
     });
   }
 

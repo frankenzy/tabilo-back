@@ -135,6 +135,8 @@ model Tenant {
   paidUntil         DateTime     @default(now()) @db.Timestamptz(3)
   /// Spec 036, R4 : suspension décidée par l'éditeur ; la tâche quotidienne ne la lève pas.
   manuallySuspended Boolean      @default(false)
+  /// Spec 069 : le compte vit de pass d'événement ; `accountState` reste alors `suspended` et `EventAccessService` décide de l'accès.
+  eventMode         Boolean      @default(false)
   /// Spec 041, R2 : version des conditions et de la politique acceptée par le propriétaire.
   termsVersion      String?
   termsAcceptedAt   DateTime?    @db.Timestamptz(3)
@@ -152,6 +154,7 @@ model Tenant {
   users          User[]
   roles          Role[]
   payments       SubscriptionPayment[]
+  eventPasses    EventPass[]
   referral       Referral?
   planDefinition PlanDefinition        @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
 }
@@ -220,13 +223,67 @@ model SubscriptionPayment {
   createdAt         DateTime      @default(now()) @db.Timestamptz(3)
   cancelledAt       DateTime?     @db.Timestamptz(3)
   cancelReason      String?
+  /// Spec 069, R6 : paiement d'un pass (`months` vaut alors 0) ; l'unicité interdit deux reçus pour un pass.
+  eventPassId       String?       @unique @db.Uuid
 
+  eventPass          EventPass?     @relation(fields: [eventPassId], references: [id], onDelete: Restrict)
   tenant             Tenant         @relation(fields: [tenantId], references: [id], onDelete: Restrict)
   planDefinition     PlanDefinition @relation(fields: [plan], references: [key], onDelete: Restrict, onUpdate: Restrict)
   discountedReferral Referral?
   commissions        Commission[]
 
   @@index([tenantId, createdAt])
+}
+
+/// Spec 069, R1 : offres de pass, réglables dans la console.
+model EventOffer {
+  key           String   @id
+  name          String
+  priceMinor    Int
+  maxTables     Int
+  maxStaff      Int
+  durationHours Int
+  version       Int      @default(1)
+  updatedAt     DateTime @default(now()) @db.Timestamptz(3)
+
+  passes EventPass[]
+}
+
+/// Spec 069, R9 : une seule ligne.
+model EventPassSettings {
+  id         Int @id @default(1)
+  maxPasses  Int @default(3)
+  windowDays Int @default(30)
+}
+
+/// Spec 069 : prix, limites et durée sont ceux du jour de la demande (R1). L'état se déduit des dates (R3).
+/// Pas de clé étrangère vers l'établissement : le pass survit, avec son reçu, à l'effacement du compte (spec 041).
+model EventPass {
+  id              String    @id @default(uuid()) @db.Uuid
+  tenantId        String    @db.Uuid
+  establishmentId String    @db.Uuid
+  offerKey        String
+  name            String
+  priceMinor      Int
+  maxTables       Int
+  maxStaff        Int
+  durationHours   Int
+  requestedById   String    @db.Uuid
+  desiredStartAt  DateTime  @db.Timestamptz(3)
+  createdAt       DateTime  @default(now()) @db.Timestamptz(3)
+  confirmedAt     DateTime? @db.Timestamptz(3)
+  startsAt        DateTime? @db.Timestamptz(3)
+  endsAt          DateTime? @db.Timestamptz(3)
+  cancelledAt     DateTime? @db.Timestamptz(3)
+  cancelReason    String?
+  alertSentAt     DateTime? @db.Timestamptz(3)
+
+  tenant  Tenant               @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  offer   EventOffer           @relation(fields: [offerKey], references: [key], onDelete: Restrict, onUpdate: Restrict)
+  payment SubscriptionPayment?
+
+  @@index([establishmentId, createdAt])
+  @@index([tenantId])
 }
 
 /// Spec 037, R4 : compteur de reçus par année, verrouillé à chaque numéro.
@@ -411,6 +468,8 @@ model Membership {
   roleId             String   @db.Uuid
   /// Spec 010 : permissions du rôle retirées à cet employé. Effectives = rôle − retirées ; jamais au-delà du rôle.
   revokedPermissions String[] @default([])
+  /// Spec 069, R10.
+  keptForEvent       Boolean  @default(false)
   createdAt          DateTime @default(now()) @db.Timestamptz(3)
 
   user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -466,6 +525,8 @@ model DiningTable {
   areaId          String    @db.Uuid
   label           String
   seats           Int       @default(2)
+  /// Spec 069, R10.
+  keptForEvent    Boolean   @default(false)
   createdAt       DateTime  @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
   archivedAt      DateTime? @db.Timestamptz(3)

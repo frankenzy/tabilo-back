@@ -6,6 +6,7 @@ import { effectivePermissions, PermissionKey } from '../constants/permissions';
 import { ALLOW_PENDING_PASSWORD, ALLOW_SUSPENDED, IS_PUBLIC, REQUIRED_PERMISSIONS } from '../decorators';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../services/audit.service';
+import { EventAccessService, TENANT_ACCESS } from '../services/event-access.service';
 import type { AppRequest } from '../types';
 import { forbidden, notFound, unauthorized } from '../utils/errors';
 
@@ -37,6 +38,7 @@ export class AccessGuard implements CanActivate {
     private readonly jwt: JwtService,
     private readonly prisma: PrismaService,
     private readonly audit: AuditService,
+    private readonly events: EventAccessService,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -56,7 +58,7 @@ export class AccessGuard implements CanActivate {
         status: true,
         mustChangePassword: true,
         tokensRevokedAt: true,
-        tenant: { select: { status: true, accountState: true } },
+        tenant: { select: { status: true, ...TENANT_ACCESS } },
       },
     });
     if (
@@ -73,8 +75,6 @@ export class AccessGuard implements CanActivate {
     if (user.mustChangePassword && request.method !== 'GET' && !this.reflector.getAllAndOverride<boolean>(ALLOW_PENDING_PASSWORD, targets)) {
       throw forbidden('PASSWORD_CHANGE_REQUIRED', 'Choisissez votre mot de passe avant de continuer.');
     }
-    // Spec 035, R6 : compte suspendu — seules la page « Abonnement » et les routes hors établissement restent ouvertes.
-    const suspended = user.tenant.accountState === 'suspended';
 
     const required = this.reflector.getAllAndOverride<PermissionKey[]>(REQUIRED_PERMISSIONS, targets) ?? [];
     if (establishmentId === undefined) {
@@ -93,8 +93,9 @@ export class AccessGuard implements CanActivate {
     if (!membership) {
       throw notFound('ESTABLISHMENT_NOT_FOUND', 'Établissement introuvable.');
     }
-    if (suspended && !this.reflector.getAllAndOverride<boolean>(ALLOW_SUSPENDED, targets)) {
-      throw forbidden('ACCOUNT_SUSPENDED', 'Votre abonnement est suspendu. Ouvrez la page « Abonnement » pour le réactiver.');
+    // Spec 035, R6 : compte suspendu — seules la page « Abonnement » et les routes hors établissement restent ouvertes.
+    if (!this.reflector.getAllAndOverride<boolean>(ALLOW_SUSPENDED, targets)) {
+      await this.assertOpen(user, establishmentId, request.method);
     }
     // Spec 010 : permissions effectives (rôle moins retraits propres à l'employé).
     const permissions = new Set(effectivePermissions(membership.role.permissions, membership.revokedPermissions));
@@ -119,6 +120,21 @@ export class AccessGuard implements CanActivate {
       ip: request.ip,
     };
     return true;
+  }
+
+  private async assertOpen(user: { id: string; tenant: Parameters<EventAccessService['of']>[0] }, establishmentId: string, method: string): Promise<void> {
+    const access = await this.events.of(user.tenant, establishmentId);
+    if (access === 'normal') return;
+    if (access === 'suspended') {
+      throw forbidden('ACCOUNT_SUSPENDED', 'Votre abonnement est suspendu. Ouvrez la page « Abonnement » pour le réactiver.');
+    }
+    if (access.phase === 'paused' && method !== 'GET') {
+      throw forbidden('EVENT_PAUSED', 'Votre établissement est en pause. Reprenez un pass pour le rouvrir.');
+    }
+    const limited = access.phase === 'open' || access.phase === 'closing';
+    if (limited && !(await this.events.activeUserIds(establishmentId, access.pass!.maxStaff)).includes(user.id)) {
+      throw forbidden('EVENT_STAFF_INACTIVE', 'Vous ne faites pas partie de l’équipe de cet événement. Voyez avec le responsable.');
+    }
   }
 
   private async verify(request: AppRequest): Promise<AccessTokenPayload> {

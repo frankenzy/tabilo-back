@@ -23,8 +23,10 @@ import { addMonths } from '../../commons/utils/months';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import { hashPassword } from '../auth/auth.service';
 import { canDiscount, ReferralsModule, ReferralsService } from '../referrals/referrals';
-import { accountStateFor, ANY_PAYMENT, SubscriptionModule, SubscriptionService, toReceiptView, whereState } from '../subscription/subscription';
+import { EventPassesModule, EventPassesService } from '../event-passes/event-passes';
+import { accountStateFor, ANY_PAYMENT, MONTHLY_PAYMENT, nextReceiptNumber, RECEIPT_INCLUDE, SubscriptionModule, SubscriptionService, toReceiptView, whereState } from '../subscription/subscription';
 import { limitUsage, PlatformDashboardService } from './platform-dashboard';
+import { PlatformEventPassesController, PlatformEventPassesService } from './platform-event-passes';
 import { PlatformFinanceController, PlatformFinanceService } from './platform-finance';
 import { adminOf, PLATFORM_COOKIE, PlatformGuard } from './platform-guard';
 import { PlatformReferralsController, PlatformReferralsService } from './platform-referrals';
@@ -119,8 +121,8 @@ function whereMatches(q: string): Prisma.TenantWhereInput {
   return { OR: [{ name: contains(q) }, { payments: { some: { number: contains(q) } } }, { users: { some: { ...IS_OWNER, OR: owner } } }] };
 }
 
-type DatedPayment = Pick<SubscriptionPayment, 'createdAt' | 'cancelledAt'>;
-const hasLaterPayment = (payment: DatedPayment, all: DatedPayment[]) => all.some((other) => !other.cancelledAt && other.createdAt > payment.createdAt);
+type DatedPayment = Pick<SubscriptionPayment, 'createdAt' | 'cancelledAt' | 'eventPassId'>;
+const hasLaterPayment = (payment: DatedPayment, all: DatedPayment[]) => all.some((other) => !other.cancelledAt && !other.eventPassId && other.createdAt > payment.createdAt);
 
 /** Spec 037, R5 : dernier paiement, l'échéance revient à sa valeur d'avant ; sinon, on retire la durée payée. */
 function dueWithout(payment: Pick<SubscriptionPayment, 'previousPaidUntil' | 'months'>, hasLater: boolean, paidUntil: Date): Date {
@@ -138,6 +140,7 @@ export class PlatformService {
     private readonly subscriptions: SubscriptionService,
     private readonly catalog: PlanCatalogService,
     private readonly referrals: ReferralsService,
+    private readonly events: EventPassesService,
     @Inject(APP_ENV) private readonly env: AppEnv,
   ) {}
 
@@ -197,13 +200,13 @@ export class PlatformService {
       orderBy: { paidUntil: 'asc' },
       take: 500,
       select: {
-        id: true, name: true, plan: true, paidUntil: true, manuallySuspended: true, createdAt: true,
+        id: true, name: true, plan: true, paidUntil: true, manuallySuspended: true, eventMode: true, createdAt: true,
         closedAt: true, deleteAfter: true, erasedAt: true, payments: ANY_PAYMENT,
       },
     });
     const tenants = found.map(({ payments, ...tenant }) => ({
       ...tenant,
-      accountState: accountStateFor(tenant.paidUntil, now, payments.length > 0, tenant.manuallySuspended),
+      accountState: accountStateFor(tenant.paidUntil, now, payments.length > 0, tenant.manuallySuspended, tenant.eventMode),
     }));
     const ids = tenants.map((tenant) => tenant.id);
     if (ids.length === 0) return [];
@@ -241,7 +244,7 @@ export class PlatformService {
       select: {
         paidUntil: true,
         establishments: { where: { archivedAt: null }, select: { id: true, name: true, phone: true, address: true } },
-        payments: { orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } },
+        payments: { orderBy: { createdAt: 'desc' }, include: RECEIPT_INCLUDE },
         referral: { select: { status: true, discountRateBps: true, discountPaymentId: true, code: { select: { code: true } }, influencer: { select: { displayName: true } } } },
       },
     });
@@ -268,7 +271,7 @@ export class PlatformService {
       usage: usage.get(id) ?? null,
       payments: tenant.payments.map((payment) => ({
         ...toReceiptView(payment, plans),
-        paidUntilIfCancelled: payment.cancelledAt ? null : dueWithout(payment, hasLaterPayment(payment, tenant.payments), tenant.paidUntil).toISOString(),
+        paidUntilIfCancelled: payment.cancelledAt || payment.eventPassId ? null : dueWithout(payment, hasLaterPayment(payment, tenant.payments), tenant.paidUntil).toISOString(),
       })),
       referral: tenant.referral && {
         code: tenant.referral.code.code,
@@ -292,6 +295,7 @@ export class PlatformService {
   /** R4 : prolonger l'essai ou l'échéance de 1 à 90 jours, à partir d'aujourd'hui si elle est passée. */
   async extend(adminId: string, tenantId: string, days: number, reason?: string) {
     return this.change(adminId, tenantId, 'extended', reason, async (tx, before) => {
+      if (before.eventMode) throw conflict('EVENT_MODE', 'Ce compte est en mode événement : confirmez un pass ou enregistrez un paiement d’abonnement.');
       const base = Math.max(before.paidUntil.getTime(), Date.now());
       await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: new Date(base + days * 86_400_000) } });
     });
@@ -376,17 +380,12 @@ export class PlatformService {
       const now = new Date();
       const start = tenant.paidUntil > now ? tenant.paidUntil : now;
       const end = addMonths(start, dto.months);
-      const year = now.getUTCFullYear();
-      // R4 : numéro réservé dans la même transaction ; la ligne verrouillée sérialise les paiements simultanés.
-      const [counter] = await tx.$queryRaw<{ last: number }[]>`
-        INSERT INTO "ReceiptCounter" ("year", "last") VALUES (${year}, 1)
-        ON CONFLICT ("year") DO UPDATE SET "last" = "ReceiptCounter"."last" + 1
-        RETURNING "last"`;
+      const number = await nextReceiptNumber(tx, now);
       const discountMinor = await this.referrals.discountFor(tx, tenantId, dto.listAmountMinor);
       const created = await tx.subscriptionPayment.create({
         data: {
           tenantId,
-          number: `${year}-${String(counter.last).padStart(4, '0')}`,
+          number,
           listAmountMinor: dto.listAmountMinor,
           discountMinor,
           amountMinor: dto.listAmountMinor - discountMinor,
@@ -399,11 +398,12 @@ export class PlatformService {
           previousPaidUntil: tenant.paidUntil,
           createdById: adminId,
         },
-        include: { tenant: { select: { name: true } } },
+        include: RECEIPT_INCLUDE,
       });
       await this.referrals.onPaymentRecorded(tx, created);
       // R2 et R3 : nouvelle échéance, formule payée, compte actif (une suspension de l'éditeur est levée par le paiement).
-      await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: end, plan: dto.plan, manuallySuspended: false } });
+      await this.events.endForMonthlyPlan(tx, tenantId, now);
+      await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: end, plan: dto.plan, manuallySuspended: false, eventMode: false } });
       await this.subscriptions.refreshState(tx, tenantId, now, 'payment');
       await this.log(tx, adminId, tenantId, 'payment_recorded', undefined, { paidUntil: tenant.paidUntil, plan: tenant.plan }, {
         number: created.number, amountMinor: created.amountMinor, discountMinor, method: created.method, months: created.months, paidUntil: end, plan: dto.plan,
@@ -419,13 +419,14 @@ export class PlatformService {
       const current = await tx.subscriptionPayment.findUnique({ where: { id: paymentId } });
       if (!current) throw notFound('PAYMENT_NOT_FOUND', 'Paiement introuvable.');
       if (current.cancelledAt) throw conflict('ALREADY_CANCELLED', 'Ce paiement est déjà annulé.');
+      if (current.eventPassId) throw conflict('EVENT_PAYMENT', 'Ce reçu est celui d’un pass : annulez le pass depuis la page « Événements ».');
       const [tenant] = await tx.$queryRaw<{ paidUntil: Date }[]>`SELECT "paidUntil" FROM "Tenant" WHERE id = ${current.tenantId}::uuid FOR UPDATE`;
-      const later = await tx.subscriptionPayment.count({ where: { tenantId: current.tenantId, cancelledAt: null, createdAt: { gt: current.createdAt } } });
+      const later = await tx.subscriptionPayment.count({ where: { tenantId: current.tenantId, ...MONTHLY_PAYMENT, createdAt: { gt: current.createdAt } } });
       const paidUntil = dueWithout(current, later > 0, tenant.paidUntil);
       const cancelled = await tx.subscriptionPayment.update({
         where: { id: paymentId },
         data: { cancelledAt: new Date(), cancelReason: reason },
-        include: { tenant: { select: { name: true } } },
+        include: RECEIPT_INCLUDE,
       });
       await this.referrals.onPaymentCancelled(tx, cancelled);
       await tx.tenant.update({ where: { id: current.tenantId }, data: { paidUntil } });
@@ -441,10 +442,10 @@ export class PlatformService {
     tenantId: string,
     action: string,
     reason: string | undefined,
-    work: (tx: Tx, before: { plan: PlanKey; paidUntil: Date; accountState: string; manuallySuspended: boolean }) => Promise<void>,
+    work: (tx: Tx, before: { plan: PlanKey; paidUntil: Date; accountState: string; manuallySuspended: boolean; eventMode: boolean }) => Promise<void>,
   ) {
     await this.prisma.$transaction(async (tx) => {
-      const before = await tx.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, paidUntil: true, accountState: true, manuallySuspended: true } });
+      const before = await tx.tenant.findUnique({ where: { id: tenantId }, select: { plan: true, paidUntil: true, accountState: true, manuallySuspended: true, eventMode: true } });
       if (!before) throw notFound('TENANT_NOT_FOUND', 'Compte introuvable.');
       before.accountState = await this.subscriptions.refreshState(tx, tenantId);
       await work(tx, before);
@@ -628,9 +629,9 @@ export class PlatformController {
 }
 
 @Module({
-  imports: [SubscriptionModule, ReferralsModule],
-  controllers: [PlatformAuthController, PlatformController, PlatformFinanceController, PlatformReferralsController],
-  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService, PlatformFinanceService, PlatformReferralsService],
+  imports: [SubscriptionModule, ReferralsModule, EventPassesModule],
+  controllers: [PlatformAuthController, PlatformController, PlatformFinanceController, PlatformReferralsController, PlatformEventPassesController],
+  providers: [PlatformService, PlatformGuard, PlatformDashboardService, PlatformPlansService, PlatformFinanceService, PlatformReferralsService, PlatformEventPassesService],
 })
 export class PlatformModule {}
 

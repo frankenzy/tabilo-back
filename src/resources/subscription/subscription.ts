@@ -16,32 +16,35 @@ const DAY_MS = 86_400_000;
 
 /**
  * Spec 035, R1 : l'état d'un compte se déduit de son échéance.
- * Suspension décidée par l'éditeur (spec 036) > dans l'échéance (essai tant qu'aucun paiement) > grâce > suspendu.
+ * Suspension décidée par l'éditeur (spec 036) ou mode événement (spec 069) > dans l'échéance (essai tant qu'aucun paiement) > grâce > suspendu.
  */
-export function accountStateFor(paidUntil: Date, now: Date, hasPayment: boolean, manuallySuspended: boolean): AccountState {
-  if (manuallySuspended) return 'suspended';
+export function accountStateFor(paidUntil: Date, now: Date, hasPayment: boolean, manuallySuspended: boolean, eventMode = false): AccountState {
+  if (manuallySuspended || eventMode) return 'suspended';
   if (now.getTime() <= paidUntil.getTime()) return hasPayment ? 'active' : 'trial';
   if (now.getTime() <= paidUntil.getTime() + GRACE_DAYS * DAY_MS) return 'past_due';
   return 'suspended';
 }
 
-/** De quoi savoir si un compte a déjà payé. */
-export const ANY_PAYMENT = { where: { cancelledAt: null }, select: { id: true }, take: 1 } satisfies Prisma.Tenant$paymentsArgs;
+/** Spec 069, R13 : le paiement d'un pass n'est pas un abonnement. */
+export const MONTHLY_PAYMENT = { cancelledAt: null, eventPassId: null } satisfies Prisma.SubscriptionPaymentWhereInput;
 
-const PAID: Prisma.TenantWhereInput = { payments: { some: { cancelledAt: null } } };
+/** De quoi savoir si un compte a déjà payé un abonnement. */
+export const ANY_PAYMENT = { where: MONTHLY_PAYMENT, select: { id: true }, take: 1 } satisfies Prisma.Tenant$paymentsArgs;
+
+const PAID: Prisma.TenantWhereInput = { payments: { some: MONTHLY_PAYMENT } };
 
 /** Spec 065, R6 : le même état que `accountStateFor`, en filtre ; la colonne `accountState` attend la tâche horaire. */
 export function whereState(state: AccountState, now: Date): Prisma.TenantWhereInput {
   const graceStart = new Date(now.getTime() - GRACE_DAYS * DAY_MS);
   switch (state) {
     case 'suspended':
-      return { OR: [{ manuallySuspended: true }, { paidUntil: { lt: graceStart } }] };
+      return { OR: [{ manuallySuspended: true }, { eventMode: true }, { paidUntil: { lt: graceStart } }] };
     case 'past_due':
-      return { manuallySuspended: false, paidUntil: { gte: graceStart, lt: now } };
+      return { manuallySuspended: false, eventMode: false, paidUntil: { gte: graceStart, lt: now } };
     case 'active':
-      return { manuallySuspended: false, paidUntil: { gte: now }, ...PAID };
+      return { manuallySuspended: false, eventMode: false, paidUntil: { gte: now }, ...PAID };
     case 'trial':
-      return { manuallySuspended: false, paidUntil: { gte: now }, NOT: PAID };
+      return { manuallySuspended: false, eventMode: false, paidUntil: { gte: now }, NOT: PAID };
   }
 }
 
@@ -61,6 +64,8 @@ export interface ReceiptView {
   months: number;
   plan: PlanKey;
   planName: string;
+  /** Spec 069 : reçu d'un pass, sans durée en mois. */
+  isEventPass: boolean;
   periodStart: string;
   periodEnd: string;
   createdAt: string;
@@ -69,7 +74,18 @@ export interface ReceiptView {
   tenantName: string;
 }
 
-type PaymentRow = Prisma.SubscriptionPaymentGetPayload<{ include: { tenant: { select: { name: true } } } }>;
+export const RECEIPT_INCLUDE = { tenant: { select: { name: true } }, eventPass: { select: { name: true } } } satisfies Prisma.SubscriptionPaymentInclude;
+type PaymentRow = Prisma.SubscriptionPaymentGetPayload<{ include: typeof RECEIPT_INCLUDE }>;
+
+/** Spec 037, R4 : numéro réservé dans la transaction du paiement ; la ligne verrouillée sérialise les paiements simultanés. */
+export async function nextReceiptNumber(tx: Tx, now: Date): Promise<string> {
+  const year = now.getUTCFullYear();
+  const [counter] = await tx.$queryRaw<{ last: number }[]>`
+    INSERT INTO "ReceiptCounter" ("year", "last") VALUES (${year}, 1)
+    ON CONFLICT ("year") DO UPDATE SET "last" = "ReceiptCounter"."last" + 1
+    RETURNING "last"`;
+  return `${year}-${String(counter.last).padStart(4, '0')}`;
+}
 
 export function toReceiptView(payment: PaymentRow, plans: PlanCatalog): ReceiptView {
   return {
@@ -82,7 +98,8 @@ export function toReceiptView(payment: PaymentRow, plans: PlanCatalog): ReceiptV
     reference: payment.reference,
     months: payment.months,
     plan: payment.plan,
-    planName: plans[payment.plan].name,
+    planName: payment.eventPass ? `Pass ${payment.eventPass.name}` : plans[payment.plan].name,
+    isEventPass: payment.eventPass !== null,
     periodStart: payment.periodStart.toISOString(),
     periodEnd: payment.periodEnd.toISOString(),
     createdAt: payment.createdAt.toISOString(),
@@ -115,9 +132,9 @@ export class SubscriptionService {
    * Chaque changement d'état est inscrit au journal du compte.
    */
   async refreshState(tx: Tx, tenantId: string, now = new Date(), reason = 'schedule'): Promise<AccountState> {
-    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { accountState: true, paidUntil: true, manuallySuspended: true } });
-    const paid = await tx.subscriptionPayment.count({ where: { tenantId, cancelledAt: null } });
-    const next = accountStateFor(tenant.paidUntil, now, paid > 0, tenant.manuallySuspended);
+    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { accountState: true, paidUntil: true, manuallySuspended: true, eventMode: true } });
+    const paid = await tx.subscriptionPayment.count({ where: { tenantId, ...MONTHLY_PAYMENT } });
+    const next = accountStateFor(tenant.paidUntil, now, paid > 0, tenant.manuallySuspended, tenant.eventMode);
     if (next !== tenant.accountState) {
       await tx.tenant.update({ where: { id: tenantId }, data: { accountState: next } });
       await this.audit.record(
@@ -150,11 +167,11 @@ export class SubscriptionService {
   async overview(scope: Scope) {
     this.assertOwner(scope);
     const [tenant, establishments, tables, staff, payments] = await Promise.all([
-      this.prisma.tenant.findUniqueOrThrow({ where: { id: scope.tenantId }, select: { name: true, plan: true, accountState: true, paidUntil: true, referral: { include: { code: { select: { code: true } } } } } }),
+      this.prisma.tenant.findUniqueOrThrow({ where: { id: scope.tenantId }, select: { name: true, plan: true, accountState: true, eventMode: true, paidUntil: true, referral: { include: { code: { select: { code: true } } } } } }),
       this.prisma.establishment.count({ where: { tenantId: scope.tenantId, archivedAt: null } }),
       this.prisma.diningTable.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, archivedAt: null } }),
       this.prisma.membership.count({ where: { tenantId: scope.tenantId, establishmentId: scope.establishmentId, user: { status: 'active' } } }),
-      this.prisma.subscriptionPayment.findMany({ where: { tenantId: scope.tenantId }, orderBy: { createdAt: 'desc' }, include: { tenant: { select: { name: true } } } }),
+      this.prisma.subscriptionPayment.findMany({ where: { tenantId: scope.tenantId }, orderBy: { createdAt: 'desc' }, include: RECEIPT_INCLUDE }),
     ]);
     const plans = await this.catalog.all([tenant.plan]);
     const ordered = await this.catalog.ordered();
@@ -164,6 +181,7 @@ export class SubscriptionService {
       plan: tenant.plan,
       planName: plan.name,
       state: tenant.accountState,
+      eventMode: tenant.eventMode,
       paidUntil: tenant.paidUntil.toISOString(),
       graceUntil: new Date(tenant.paidUntil.getTime() + GRACE_DAYS * DAY_MS).toISOString(),
       contact: TABILO_WHATSAPP,
@@ -188,7 +206,7 @@ export class SubscriptionService {
   /** Spec 037, R4 et R6 : un reçu du compte, imprimable. */
   async receipt(scope: Scope, id: string): Promise<ReceiptView> {
     this.assertOwner(scope);
-    const payment = await this.prisma.subscriptionPayment.findFirst({ where: { id, tenantId: scope.tenantId }, include: { tenant: { select: { name: true } } } });
+    const payment = await this.prisma.subscriptionPayment.findFirst({ where: { id, tenantId: scope.tenantId }, include: RECEIPT_INCLUDE });
     if (!payment) throw notFound('RECEIPT_NOT_FOUND', 'Reçu introuvable.');
     return toReceiptView(payment, await this.catalog.all([payment.plan]));
   }

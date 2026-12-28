@@ -8,6 +8,7 @@ import { loadEnv } from '../../commons/config/env';
 import { type AccessTokenPayload, issuedBeforeRevocation } from '../../commons/guards/access.guard';
 import { GuestSessionResolver } from '../../commons/guards/guest-session.guard';
 import { PrismaService } from '../../commons/prisma/prisma.service';
+import { EventAccessService, TENANT_ACCESS } from '../../commons/services/event-access.service';
 import { DomainEvent, OutboxService } from '../outbox/outbox.service';
 import { ServiceRequestsService } from '../service-requests/service-requests.service';
 import { isPerSession, toGuestRequestView, toRequestView } from '../service-requests/request.views';
@@ -45,6 +46,7 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
     private readonly guests: GuestSessionResolver,
     private readonly outbox: OutboxService,
     private readonly requests: ServiceRequestsService,
+    private readonly events: EventAccessService,
   ) {}
 
   onModuleInit(): void {
@@ -78,13 +80,14 @@ export class RealtimeGateway implements OnGatewayInit, OnModuleInit {
         tenantId: payload.tid,
         user: { status: 'active' },
         // Spec 035, R6 et spec 041, R4 : compte suspendu ou fermé, établissement archivé — comme en HTTP.
-        establishment: { archivedAt: null, tenant: { status: 'active', accountState: { not: 'suspended' } } },
+        establishment: { archivedAt: null, tenant: { status: 'active' } },
         role: { permissions: { has: 'requests.read' } },
         NOT: { revokedPermissions: { has: 'requests.read' } },
       },
-      select: { user: { select: { tokensRevokedAt: true } } },
+      select: { user: { select: { tokensRevokedAt: true } }, establishment: { select: { tenant: { select: TENANT_ACCESS } } } },
     });
-    if (!membership || issuedBeforeRevocation(payload, membership.user.tokensRevokedAt)) throw new Error('membership');
+    const access = membership && (await this.events.of(membership.establishment.tenant, auth.establishmentId));
+    if (!membership || access === 'suspended' || issuedBeforeRevocation(payload, membership.user.tokensRevokedAt)) throw new Error('membership');
     await socket.join(staffRoom(auth.establishmentId));
     // Le jeton d'accès expire : la connexion aussi. Le client se reconnecte avec un jeton frais.
     const exp = payload.exp;

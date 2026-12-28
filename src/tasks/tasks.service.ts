@@ -8,6 +8,7 @@ import { EscalationService } from '../resources/escalation/escalation.service';
 import { DomainEvent, OutboxService } from '../resources/outbox/outbox.service';
 import { closeBillRequests } from '../resources/service-requests/bill';
 import { raiseUnpaidAlerts, UnpaidAlertsService } from '../resources/unpaid-alerts/unpaid-alerts';
+import { EventPassesService } from '../resources/event-passes/event-passes';
 import { SubscriptionService } from '../resources/subscription/subscription';
 import { PrivacyService } from '../resources/privacy/privacy';
 import { ReferralsService } from '../resources/referrals/referrals';
@@ -47,6 +48,7 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
     private readonly subscriptions: SubscriptionService,
     private readonly privacy: PrivacyService,
     private readonly referrals: ReferralsService,
+    private readonly eventPasses: EventPassesService,
   ) {}
 
   onModuleInit(): void {
@@ -182,6 +184,13 @@ export class TasksService implements OnModuleInit, OnApplicationShutdown {
   async sweepAccounts(): Promise<void> {
     if (this.skip()) return;
     await this.guard('abonnements', () => this.subscriptions.sweep());
+  }
+
+  /** Spec 069, R14 : seule l'alerte dépend de cette tâche, jamais la fin du pass. */
+  @Interval(60_000)
+  async sweepEventAlerts(): Promise<void> {
+    if (this.skip()) return;
+    await this.guard('alertes de fin de pass', () => this.eventPasses.sendEndingAlerts());
   }
 
   /** Spec 059, R12 : commissions validées après le délai, parrainages arrivés à leur terme. */

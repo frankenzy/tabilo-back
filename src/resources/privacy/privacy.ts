@@ -54,7 +54,7 @@ export class PrivacyService {
     if (reserved.count !== 1) throw tooMany('EXPORT_TOO_SOON', 'Un export a déjà été fait il y a moins d’une heure.');
 
     const where = { tenantId };
-    const [tenant, establishments, categories, items, areas, tables, users, memberships, roles, orders, payments, audit, images] = await Promise.all([
+    const [tenant, establishments, categories, items, areas, tables, users, memberships, roles, orders, payments, eventPasses, audit, images] = await Promise.all([
       this.prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { id: true, name: true, plan: true, accountState: true, paidUntil: true, createdAt: true, termsVersion: true, termsAcceptedAt: true } }),
       this.prisma.establishment.findMany({ where }),
       this.prisma.menuCategory.findMany({ where }),
@@ -66,6 +66,7 @@ export class PrivacyService {
       this.prisma.role.findMany({ where: { OR: [{ tenantId }, { tenantId: null }] }, select: { id: true, key: true, name: true, permissions: true } }),
       this.prisma.serviceRequest.findMany({ where: { ...where, totalMinor: { not: null } }, include: { items: true, table: { select: { label: true } } }, orderBy: { createdAt: 'asc' } }),
       this.prisma.subscriptionPayment.findMany({ where }),
+      this.prisma.eventPass.findMany({ where }),
       this.prisma.auditLog.findMany({ where, select: { action: true, actorId: true, establishmentId: true, entityType: true, entityId: true, metadata: true, createdAt: true } }),
       this.prisma.menuImage.findMany({ where, select: { id: true, mime: true, data: true } }),
     ]);
@@ -110,7 +111,7 @@ export class PrivacyService {
       {
         name: 'donnees.json',
         data: JSON.stringify(
-          { exportedAt: now.toISOString(), tenant, establishments, categories, items, areas, tables, users, memberships, roles, orders, payments, audit },
+          { exportedAt: now.toISOString(), tenant, establishments, categories, items, areas, tables, users, memberships, roles, orders, payments, eventPasses, audit },
           (_, value: unknown) => (typeof value === 'bigint' ? value.toString() : value),
           2,
         ),

@@ -10,6 +10,7 @@ import { AnalyticsModule } from './resources/analytics/analytics.module';
 import { AuditLogsModule } from './resources/audit-logs/audit-logs';
 import { AuthModule } from './resources/auth/auth.module';
 import { EscalationModule } from './resources/escalation/escalation.module';
+import { EventPassesModule } from './resources/event-passes/event-passes';
 import { EstablishmentsModule } from './resources/establishments/establishments';
 import { FloorModule } from './resources/floor/floor.module';
 import { GuestModule } from './resources/guest/guest';
@@ -57,6 +58,7 @@ import { ReceiptsModule } from './resources/receipts/receipts';
     UnpaidAlertsModule,
     AuditLogsModule,
     SubscriptionModule,
+    EventPassesModule,
     PlatformModule,
     PrivacyModule,
     LoyaltyModule,

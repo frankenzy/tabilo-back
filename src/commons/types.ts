@@ -28,6 +28,8 @@ export interface GuestSession {
   markerIndex: number;
   /** Spec 046, R7 : session réglée, admise seulement sur les routes `@AllowSettledSession()`. */
   settled?: boolean;
+  /** Spec 069, R8 : pass terminé depuis moins de 2 heures, lecture seule. */
+  readOnly?: boolean;
 }
 
 export interface AppRequest extends FastifyRequest {

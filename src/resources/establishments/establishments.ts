@@ -193,7 +193,8 @@ export class EstablishmentsService {
     });
     if (!isOwner) throw forbidden('PERMISSION_DENIED', 'Seul un propriétaire peut ouvrir un établissement.');
     // Spec 035, R6 et spec 034, R3 : pas de nouvel établissement si le compte est suspendu ou à sa limite.
-    const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { accountState: true } });
+    const tenant = await this.prisma.tenant.findUniqueOrThrow({ where: { id: user.tenantId }, select: { accountState: true, eventMode: true } });
+    if (tenant.eventMode) throw forbidden('PLAN_LIMIT_REACHED', 'Un pass couvre un seul établissement.');
     if (tenant.accountState === 'suspended') throw forbidden('ACCOUNT_SUSPENDED', 'Votre abonnement est suspendu.');
     return this.prisma.$transaction(async (tx) => {
       await this.plans.assertLimit(tx, user.tenantId, 'establishments');

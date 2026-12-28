@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { FEATURE_LABELS, type PlanFeature } from '../constants/plans';
+import { EventAccessService } from './event-access.service';
 import { PlanCatalogService } from './plan-catalog.service';
 import { PrismaService, Tx } from '../prisma/prisma.service';
 import { forbidden } from '../utils/errors';
@@ -15,11 +16,14 @@ export class PlanService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly catalog: PlanCatalogService,
+    private readonly events: EventAccessService,
   ) {}
 
   private async planOf(db: Pick<Tx, 'tenant'>, tenantId: string) {
-    const { plan } = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true } });
-    return this.catalog.get(plan);
+    const { plan, eventMode } = await db.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { plan: true, eventMode: true } });
+    const definition = await this.catalog.get(plan);
+    // Spec 069, R2 : un pass n'ouvre aucun module.
+    return { ...definition, features: eventMode ? [] : definition.features, eventMode };
   }
 
   async hasFeature(tenantId: string, feature: PlanFeature, db: Pick<Tx, 'tenant'> = this.prisma): Promise<boolean> {
@@ -43,6 +47,7 @@ export class PlanService {
   async assertLimit(tx: Tx, tenantId: string, limit: Limit, establishmentId?: string): Promise<void> {
     await tx.$queryRaw`SELECT 1 FROM "Tenant" WHERE id = ${tenantId}::uuid FOR UPDATE`;
     const plan = await this.planOf(tx, tenantId);
+    if (plan.eventMode) return this.assertEventLimit(tx, limit, establishmentId!);
     const max = plan.limits[limit];
     if (max === null) return;
     let count: number;
@@ -63,5 +68,17 @@ export class PlanService {
     const next = ordered.find((candidate) => candidate.monthlyPriceMinor > plan.monthlyPriceMinor && (candidate.limits[limit] === null || candidate.limits[limit]! > max));
     const upgrade = next ? ` Passez à ${next.name} pour en ajouter.` : '';
     throw forbidden('PLAN_LIMIT_REACHED', `Votre formule ${plan.name} compte ${label}.${upgrade}`);
+  }
+
+  /** Spec 069, R1 : l'ouverture d'un second établissement est déjà refusée avant d'arriver ici. */
+  private async assertEventLimit(tx: Tx, limit: Limit, establishmentId: string): Promise<void> {
+    const { pass } = await this.events.current(establishmentId, tx);
+    if (!pass) throw forbidden('EVENT_PAUSED', 'Votre établissement est en pause. Reprenez un pass pour le rouvrir.');
+    const tables = limit === 'tablesPerEstablishment';
+    const max = tables ? pass.maxTables : pass.maxStaff;
+    const count = tables
+      ? await tx.diningTable.count({ where: { establishmentId, archivedAt: null } })
+      : await tx.membership.count({ where: { establishmentId, user: { status: 'active' } } });
+    if (count >= max) throw forbidden('PLAN_LIMIT_REACHED', `Votre pass ${pass.name} compte ${max} ${tables ? 'tables' : 'membres d’équipe'}.`);
   }
 }

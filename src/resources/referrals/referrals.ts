@@ -123,7 +123,7 @@ export class ReferralsService {
     if (!referral) return;
     await lockInfluencer(tx, referral.influencerId);
 
-    const remainingPayments = await tx.subscriptionPayment.count({ where: { tenantId: payment.tenantId, cancelledAt: null } });
+    const remainingPayments = await tx.subscriptionPayment.count({ where: { tenantId: payment.tenantId, cancelledAt: null, eventPassId: null } });
     await tx.referral.update({
       where: { id: referral.id },
       data: {

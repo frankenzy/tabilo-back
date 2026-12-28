@@ -10,13 +10,14 @@ import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 import { AllowSettledSession, CurrentGuest, Public } from '../../commons/decorators';
-import { GuestSessionGuard, SESSION_HEADER } from '../../commons/guards/guest-session.guard';
+import { eventClosed, GuestSessionGuard, GuestSessionResolver, SESSION_HEADER } from '../../commons/guards/guest-session.guard';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import type { GuestSession } from '../../commons/types';
 import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { freeMarker } from '../../commons/utils/zone';
 import { conflict, forbidden, notFound, tooMany, unprocessable } from '../../commons/utils/errors';
 import { AuditService } from '../../commons/services/audit.service';
+import { TENANT_ACCESS } from '../../commons/services/event-access.service';
 import { OutboxService } from '../outbox/outbox.service';
 import { MenuModule } from '../menu/menu.module';
 import { MenuService } from '../menu/menu.service';
@@ -124,6 +125,7 @@ export class GuestService {
     private readonly menu: MenuService,
     private readonly audit: AuditService,
     private readonly outbox: OutboxService,
+    private readonly sessions: GuestSessionResolver,
   ) {}
 
   /**
@@ -160,7 +162,7 @@ export class GuestService {
       where: { code },
       include: {
         table: { select: { id: true, archivedAt: true } },
-        establishment: { select: { sessionTtlMinutes: true, archivedAt: true, tenant: { select: { status: true, accountState: true } } } },
+        establishment: { select: { sessionTtlMinutes: true, archivedAt: true, tenant: { select: { status: true, ...TENANT_ACCESS } } } },
       },
     });
     if (
@@ -169,9 +171,10 @@ export class GuestService {
       throw notFound('QR_INVALID', "Ce QR code n'est plus valide. Adressez-vous au personnel.");
     }
     // Spec 035, R6 : compte suspendu ; spec 041, R4 : compte fermé — écran d'indisponibilité.
-    if (qr.establishment.tenant.accountState === 'suspended' || qr.establishment.tenant.status !== 'active') {
-      throw forbidden('ACCOUNT_SUSPENDED', 'Service momentanément indisponible.');
-    }
+    const { tenant } = qr.establishment;
+    const access = tenant.status === 'active' ? await this.sessions.tableAccess(tenant, qr.establishmentId, qr.tableId) : 'suspended';
+    if (access === 'suspended') throw forbidden('ACCOUNT_SUSPENDED', 'Service momentanément indisponible.');
+    if (access !== 'open') throw eventClosed();
     const recent = await this.prisma.tableSession.count({
       where: { tableId: qr.tableId, openedAt: { gt: new Date(Date.now() - SESSION_WINDOW_MS) } },
     });
