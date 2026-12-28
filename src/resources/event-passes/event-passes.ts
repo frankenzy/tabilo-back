@@ -1,14 +1,16 @@
 import { Body, Controller, Get, HttpCode, Injectable, Module, Post, Put } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiProperty, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { EventOffer, EventPass, Tenant } from '@prisma/client';
 import { ArrayMaxSize, ArrayUnique, IsArray, IsISO8601, IsString, IsUUID, MaxLength } from 'class-validator';
 import { TABILO_WHATSAPP } from '../../commons/constants/plans';
-import { AllowSuspended, CurrentScope, RequirePermissions } from '../../commons/decorators';
+import { AllowSuspended, CurrentScope, Public, RequirePermissions } from '../../commons/decorators';
 import { PrismaService, Tx } from '../../commons/prisma/prisma.service';
 import { AuditService } from '../../commons/services/audit.service';
 import { EventAccessService, passStatus } from '../../commons/services/event-access.service';
 import type { Scope } from '../../commons/types';
 import { conflict, forbidden, notFound, unprocessable } from '../../commons/utils/errors';
+import { rateLimit } from '../../commons/utils/rate-limit';
 import { MONTHLY_PAYMENT, SubscriptionModule, SubscriptionService } from '../subscription/subscription';
 
 const DAY_MS = 86_400_000;
@@ -306,9 +308,23 @@ export class EventPassesController {
   }
 }
 
+@ApiTags('Pass Événement')
+@Public()
+@Controller({ path: 'event-offers', version: '1' })
+export class PublicEventOffersController {
+  constructor(private readonly eventPasses: EventPassesService) {}
+
+  @Get()
+  @Throttle(rateLimit(60, 60_000))
+  @ApiOperation({ summary: 'Spec 069, R17 : les pass montrés sur la page publique' })
+  async list() {
+    return (await this.eventPasses.offers()).map(toOfferView);
+  }
+}
+
 @Module({
   imports: [SubscriptionModule],
-  controllers: [EventPassesController],
+  controllers: [EventPassesController, PublicEventOffersController],
   providers: [EventPassesService],
   exports: [EventPassesService],
 })

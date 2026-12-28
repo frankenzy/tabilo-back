@@ -315,6 +315,14 @@ describe('Spec 069 — Pass Événement', () => {
     await platform('put', '/event-passes/settings').send({ maxPasses: 3, windowDays: 30, reason: 'Test' }).expect(200);
   });
 
+  it('CA-069-21 — les offres se lisent sans compte, sans version ni auteur', async () => {
+    const { body } = await t.http.get('/api/v1/event-offers').expect(200);
+    expect(body).toEqual([
+      { key: 'EVENEMENT_25', name: 'Événement 25', priceMinor: 5000, maxTables: 25, maxStaff: 5, durationHours: 48 },
+      { key: 'EVENEMENT_100', name: 'Événement 100', priceMinor: 19_500, maxTables: 100, maxStaff: 20, durationHours: 48 },
+    ]);
+  });
+
   it('CA-069-19 — aucun module de forfait, même en formule premium', async () => {
     const owner = await registerTenant(t, 'Modules');
     await t.prisma.tenant.update({ where: { id: (await tenantOf(owner)).id }, data: { plan: 'premium' } });
