@@ -4,7 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import * as argon2 from 'argon2';
 import type { AccountState } from '@prisma/client';
 import { LEGAL_VERSION } from '../../commons/constants/legal';
-import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, TRIAL_DAYS, type PlanFeature, type PlanKey } from '../../commons/constants/plans';
+import { FEATURE_LABELS, GRACE_DAYS, TABILO_WHATSAPP, type PlanFeature, type PlanKey } from '../../commons/constants/plans';
 import { randomUUID } from 'node:crypto';
 import { APP_ENV, AppEnv } from '../../commons/config/env';
 import type { AccessTokenPayload } from '../../commons/guards/access.guard';
@@ -16,6 +16,7 @@ import { hashToken, randomToken } from '../../commons/utils/crypto';
 import { conflict, unauthorized, unprocessable } from '../../commons/utils/errors';
 import { assertStrongPassword } from '../../commons/utils/password-strength';
 import { createEstablishmentDefaults } from '../establishments/defaults';
+import { openTrial, trialOrders, type TrialOrders } from '../subscription/trial';
 import { ReferralsService } from '../referrals/referrals';
 import { ChangePasswordDto, LoginDto, RegisterDto, UpdateProfileDto } from './dto';
 
@@ -49,6 +50,8 @@ export interface MeView {
     state: AccountState;
     /** Spec 069 : le compte vit de pass d'événement. */
     eventMode: boolean;
+    /** Spec 070, R7 : `null` sans limite d'essai. */
+    trialOrders: TrialOrders | null;
     paidUntil: string;
     graceUntil: string;
     features: PlanFeature[];
@@ -96,7 +99,7 @@ export class AuthService {
       const [trialPlan] = await tx.$queryRaw<{ key: string }[]>`SELECT key FROM "PlanDefinition" WHERE "isTrial" FOR SHARE`;
       const tenant = await tx.tenant.create({
         data: {
-          name: dto.organizationName, plan: trialPlan.key, accountState: 'trial', paidUntil: new Date(Date.now() + TRIAL_DAYS * 86_400_000),
+          name: dto.organizationName, plan: trialPlan.key, ...(await openTrial(tx, dto.phone)),
           // Spec 041, R2 : version acceptée à l'inscription.
           termsVersion: LEGAL_VERSION, termsAcceptedAt: new Date(),
         },
@@ -269,6 +272,7 @@ export class AuthService {
         planName: row.tenant.eventMode ? 'Pass Événement' : plan.name,
         state: row.tenant.accountState,
         eventMode: row.tenant.eventMode && !row.tenant.manuallySuspended,
+        trialOrders: await trialOrders(this.prisma, row.tenant.id),
         paidUntil: row.tenant.paidUntil.toISOString(),
         graceUntil: new Date(row.tenant.paidUntil.getTime() + GRACE_DAYS * 86_400_000).toISOString(),
         features: row.tenant.eventMode ? [] : plan.features,

@@ -137,6 +137,10 @@ model Tenant {
   manuallySuspended Boolean      @default(false)
   /// Spec 069 : le compte vit de pass d'événement ; `accountState` reste alors `suspended` et `EventAccessService` décide de l'accès.
   eventMode         Boolean      @default(false)
+  /// Spec 070 : commandes permises sans abonnement payé ; vide = sans limite, 0 = pas d'essai.
+  trialOrderLimit   Int?
+  /// Spec 070, R4 : numéro qui a ouvert l'essai ; il reste celui de l'inscription.
+  trialPhone        String?      @unique
   /// Spec 041, R2 : version des conditions et de la politique acceptée par le propriétaire.
   termsVersion      String?
   termsAcceptedAt   DateTime?    @db.Timestamptz(3)

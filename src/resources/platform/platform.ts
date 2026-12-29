@@ -293,11 +293,12 @@ export class PlatformService {
   }
 
   /** R4 : prolonger l'essai ou l'échéance de 1 à 90 jours, à partir d'aujourd'hui si elle est passée. */
+  /** Spec 070, R3 : prolonger lève aussi la limite de commandes de l'essai. */
   async extend(adminId: string, tenantId: string, days: number, reason?: string) {
     return this.change(adminId, tenantId, 'extended', reason, async (tx, before) => {
       if (before.eventMode) throw conflict('EVENT_MODE', 'Ce compte est en mode événement : confirmez un pass ou enregistrez un paiement d’abonnement.');
       const base = Math.max(before.paidUntil.getTime(), Date.now());
-      await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: new Date(base + days * 86_400_000) } });
+      await tx.tenant.update({ where: { id: tenantId }, data: { paidUntil: new Date(base + days * 86_400_000), trialOrderLimit: null } });
     });
   }
 

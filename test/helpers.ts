@@ -1,5 +1,6 @@
 import './test-env';
 import type { NestFastifyApplication } from '@nestjs/platform-fastify';
+import { randomInt } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import request from 'supertest';
 import { createApp } from '../src/app.setup';
@@ -54,7 +55,11 @@ async function toAccount(t: TestApp, token: string, email: string): Promise<Acco
 }
 
 /** Crée un tenant complet (établissement + propriétaire) et désactive le délai entre demandes. */
-export async function registerTenant(t: TestApp, name = 'Maquis'): Promise<Account> {
+/** Spec 070 : un numéro n'ouvre qu'un essai. */
+export const uniquePhone = () => `07${String(randomInt(10 ** 8)).padStart(8, '0')}`;
+
+/** Sans limite de commandes d'essai : `essai-limite.e2e-spec.ts` la couvre. */
+export async function registerTenant(t: TestApp, name = 'Maquis', phone = uniquePhone()): Promise<Account> {
   const email = `${unique('owner')}@example.test`;
   const res = await t.http
     .post('/api/v1/auth/register')
@@ -63,7 +68,7 @@ export async function registerTenant(t: TestApp, name = 'Maquis'): Promise<Accou
       establishmentName: name,
       firstName: 'Awa',
       lastName: 'Koné',
-      phone: '07 08 09 10 11',
+      phone,
       email,
       password: PASSWORD,
       // Spec 041, R2.
@@ -71,6 +76,7 @@ export async function registerTenant(t: TestApp, name = 'Maquis'): Promise<Accou
     })
     .expect(201);
   const account = await toAccount(t, res.body.accessToken, email);
+  await t.prisma.tenant.updateMany({ where: { users: { some: { id: account.userId } } }, data: { trialOrderLimit: null } });
   await t.http.patch(account.base).set(account.auth).send({ requestCooldownSeconds: 0 }).expect(200);
   return account;
 }

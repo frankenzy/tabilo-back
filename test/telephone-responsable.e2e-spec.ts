@@ -58,31 +58,31 @@ describe('Spec 055 — téléphone du responsable', () => {
   });
 
   it('CA-055-05 et CA-055-06 — la console montre le téléphone du propriétaire, ou rien sans numéro', async () => {
-    const owner = await registerTenant(t, 'Console tel');
+    const owner = await registerTenant(t, 'Console tel', '01 02 03 04 11');
     const { tenantId } = await t.prisma.user.findUniqueOrThrow({ where: { id: owner.userId } });
     const detail = async () => (await t.http.get(`/api/v1/platform/tenants/${tenantId}`).set('Cookie', cookie).expect(200)).body as { owners: { phone: string | null }[] };
-    expect((await detail()).owners[0].phone).toBe('+2250708091011');
+    expect((await detail()).owners[0].phone).toBe('+2250102030411');
     await t.prisma.user.update({ where: { id: owner.userId }, data: { phone: null } });
     expect((await detail()).owners[0].phone).toBeNull();
   });
 
   it('CA-055-07 — saisie depuis Mon compte', async () => {
-    const owner = await registerTenant(t, 'Mon compte tel');
+    const owner = await registerTenant(t, 'Mon compte tel', '01 02 03 04 12');
     const waiter = await addStaff(t, owner, 'waiter');
     expect((await t.http.get('/api/v1/auth/me').set(waiter.auth).expect(200)).body.phone).toBeNull();
     const res = await t.http.patch('/api/v1/auth/me').set(waiter.auth).send({ phone: '05 06 07 08 09' }).expect(200);
     expect(res.body.phone).toBe('+2250506070809');
     expect(await storedPhone(waiter.email)).toBe('+2250506070809');
-    expect(await storedPhone(owner.email)).toBe('+2250708091011');
+    expect(await storedPhone(owner.email)).toBe('+2250102030412');
   });
 
   it('CA-055-08 — numéro vide ou invalide refusé, ancien numéro conservé', async () => {
-    const owner = await registerTenant(t, 'Mon compte invalide');
+    const owner = await registerTenant(t, 'Mon compte invalide', '01 02 03 04 13');
     for (const phone of ['', '123']) {
       await t.http.patch('/api/v1/auth/me').set(owner.auth).send({ phone }).expect(400);
     }
     await t.http.patch('/api/v1/auth/me').set(owner.auth).send({ phone: '0506070809', email: 'pirate@example.test' }).expect(400);
-    expect(await storedPhone(owner.email)).toBe('+2250708091011');
+    expect(await storedPhone(owner.email)).toBe('+2250102030413');
   });
 
   it('CA-055-09 — export avec le téléphone, effacé à l’anonymisation', async () => {

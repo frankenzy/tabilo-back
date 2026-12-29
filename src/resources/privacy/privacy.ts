@@ -148,7 +148,7 @@ export class PrivacyService {
     await tx.$executeRaw`DELETE FROM "AuditLog" WHERE "tenantId" = ${tenantId}::uuid`;
     await tx.subscriptionPayment.updateMany({ where: { tenantId }, data: { reference: null } });
     await tx.referral.updateMany({ where: { tenantId }, data: { reviewReason: null } });
-    await tx.tenant.update({ where: { id: tenantId }, data: { name: 'Compte supprimé', erasedAt: now, closeReason: null } });
+    await tx.tenant.update({ where: { id: tenantId }, data: { name: 'Compte supprimé', trialPhone: null, erasedAt: now, closeReason: null } });
   }
 
   /** R6 : purge des données personnelles qui ne servent plus. */

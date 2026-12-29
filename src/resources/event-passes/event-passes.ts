@@ -10,6 +10,7 @@ import { AuditService } from '../../commons/services/audit.service';
 import { EventAccessService, passStatus } from '../../commons/services/event-access.service';
 import type { Scope } from '../../commons/types';
 import { conflict, forbidden, notFound, unprocessable } from '../../commons/utils/errors';
+import { notifyManagers } from '../../commons/utils/notify-managers';
 import { rateLimit } from '../../commons/utils/rate-limit';
 import { MONTHLY_PAYMENT, SubscriptionModule, SubscriptionService } from '../subscription/subscription';
 
@@ -245,21 +246,8 @@ export class EventPassesService {
   private async sendEndingAlert(tx: Tx, pass: EventPass, now: Date): Promise<void> {
     const reserved = await tx.eventPass.updateMany({ where: { id: pass.id, alertSentAt: null }, data: { alertSentAt: now } });
     if (reserved.count !== 1) return;
-    const managers = await tx.membership.findMany({
-      where: { establishmentId: pass.establishmentId, user: { status: 'active' }, role: { tenantId: null, key: { in: ['owner', 'manager'] } } },
-      select: { userId: true },
-    });
     const end = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Abidjan' }).format(pass.endsAt!);
-    await tx.notification.createMany({
-      data: managers.map(({ userId }) => ({
-        tenantId: pass.tenantId,
-        establishmentId: pass.establishmentId,
-        userId,
-        type: 'event_pass.ending',
-        title: 'Votre pass se termine bientôt',
-        body: `Les commandes s’arrêtent ${end}.`,
-      })),
-    });
+    await notifyManagers(tx, pass, { type: 'event_pass.ending', title: 'Votre pass se termine bientôt', body: `Les commandes s’arrêtent ${end}.` });
   }
 }
 

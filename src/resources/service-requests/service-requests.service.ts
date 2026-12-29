@@ -11,6 +11,7 @@ import { stampSession } from '../loyalty/loyalty-stamp';
 import { AuditService } from '../../commons/services/audit.service';
 import { DomainEventType, OutboxService } from '../outbox/outbox.service';
 import { OrderReceiptView, ReceiptsService } from '../receipts/receipts.service';
+import { reserveTrialOrder } from '../subscription/trial';
 import { billSummaries, closeBillRequests, isPayable, PAYABLE } from './bill';
 import { AssignRequestDto, ListRequestsQuery } from './dto';
 import { ACTIVE_STATUSES, canTransition, TERMINAL_STATUSES } from './request-lifecycle';
@@ -297,6 +298,7 @@ export class ServiceRequestsService {
         throw tooMany('REQUEST_COOLDOWN', 'Merci de patienter quelques secondes avant une nouvelle demande.');
       }
 
+      if (input.kind === 'order') await reserveTrialOrder(tx, guest);
       const created = await this.insert(tx, {
         scope: { tenantId: guest.tenantId, establishmentId: guest.establishmentId },
         table,

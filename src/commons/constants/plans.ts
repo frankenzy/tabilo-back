@@ -33,6 +33,8 @@ export const FEATURE_LABELS: Record<PlanFeature, string> = {
 
 /** Spec 056, R1 (essai) et spec 035, R3 (grâce). */
 export const TRIAL_DAYS = 3;
+/** Spec 070, R1. */
+export const TRIAL_ORDERS = 10;
 export const GRACE_DAYS = 7;
 export const WARNING_DAYS = 7;
 
